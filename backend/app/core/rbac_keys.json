@@ -1,0 +1,85 @@
+{
+  "module_keys": {
+    "M01": [
+      "users",
+      "roles"
+    ],
+    "M02": [
+      "farms"
+    ],
+    "M03": [
+      "seasons"
+    ],
+    "M04": [
+      "forecasts"
+    ],
+    "M05": [
+      "listings"
+    ],
+    "M06": [
+      "demand"
+    ],
+    "M07": [
+      "negotiations"
+    ],
+    "M08": [
+      "orders"
+    ],
+    "M09": [
+      "agreements"
+    ],
+    "M10": [
+      "lots"
+    ],
+    "M11": [
+      "grading"
+    ],
+    "M12": [
+      "logistics"
+    ],
+    "M13": [
+      "settlement"
+    ],
+    "M14": [
+      "reputation"
+    ],
+    "M15": [
+      "alerts"
+    ],
+    "M16": [
+      "governance"
+    ]
+  },
+  "column_to_module": {
+    "IAM": "M01",
+    "FAR": "M02",
+    "CRP": "M03",
+    "HVT": "M04",
+    "MKT": "M05",
+    "SRC": "M06",
+    "NEG": "M07",
+    "RES": "M08",
+    "AGR": "M09",
+    "LOT": "M10",
+    "QLT": "M11",
+    "LOG": "M12",
+    "PAY": "M13",
+    "RAT": "M14",
+    "ALT": "M15",
+    "GOV": "M16"
+  },
+  "role_codes": {
+    "SA": "SUPER_ADMIN",
+    "ADM": "PLATFORM_ADMINISTRATOR",
+    "FARM": "FARMER",
+    "BUY": "BUYER",
+    "INS": "QUALITY_INSPECTOR",
+    "DSP": "DISPATCHER",
+    "FIN": "FINANCE_OFFICER",
+    "MOD": "MARKETPLACE_MODERATOR",
+    "AUD": "MARKETPLACE_AUDITOR",
+    "SYS": "SERVICE_WORKER",
+    "COOP": "COOPERATIVE_AGENT",
+    "DRV": "DELIVERY_DRIVER"
+  }
+}

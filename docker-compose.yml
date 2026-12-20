@@ -1,0 +1,126 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kampufarm_prod}
+      POSTGRES_USER: ${POSTGRES_USER:-kampufarm_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_db_password}
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kampufarm_app} -d ${POSTGRES_DB:-kampufarm_prod}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: bitnamilegacy/minio:latest
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-kampufarm_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
+    volumes:
+      - minio_data:/bitnami/minio/data
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    # Migrations and timed jobs are safe to repeat, so several web processes may run.
+    command: sh -c "alembic upgrade head && exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w $${WEB_PROCESSES} --keep-alive 75 -b 0.0.0.0:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-kampufarm_app}:${POSTGRES_PASSWORD:-change_me_db_password}@postgres:5432/${POSTGRES_DB:-kampufarm_prod}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change_me_to_a_random_64_char_secret}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      PHONE_HASH_KEY: ${PHONE_HASH_KEY:-change_me_to_another_random_secret}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      REQUIRE_STAFF_MFA: ${REQUIRE_STAFF_MFA:-false}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      PAYMENT_RECEIVER_REF: ${PAYMENT_RECEIVER_REF:-KAMPUFARM-PILOT}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kampufarm_minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
+      WEB_PROCESSES: ${WEB_PROCESSES:-3}
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - pg_backups:/backups
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pg_backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-kampufarm_prod}
+      PGUSER: ${POSTGRES_USER:-kampufarm_app}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-change_me_db_password}
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - pg_backups:/backups
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /backups
+        while true; do
+          TS=$$(date +%Y%m%d_%H%M%S)
+          # A dump counts only once pg_restore can read it. A failure is logged and tried again after 5 minutes.
+          if pg_dump -Fc -f /backups/incoming.dump && pg_restore -l /backups/incoming.dump > /dev/null && gzip -c /backups/incoming.dump > /backups/incoming.gz; then
+            mv /backups/incoming.gz "/backups/kampufarm_prod_$$TS.dump.gz"
+            echo "Backup written: kampufarm_prod_$$TS.dump.gz"
+          else
+            echo "Backup FAILED" >&2
+            sleep 300
+            continue
+          fi
+          find /backups -name "kampufarm_prod_*.dump.gz" -mtime +14 -delete || true
+          sleep 86400
+        done
+    # The tables exist once the backend is healthy, so the first backup is complete.
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      BACKEND_INTERNAL_URL: http://backend:8000
+      TZ: Asia/Phnom_Penh
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - backend
+
+volumes:
+  pg_data:
+  minio_data:
+  uploads:
+  pg_backups:
