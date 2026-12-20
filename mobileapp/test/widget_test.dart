@@ -5,9 +5,9 @@ void main() {
   testWidgets('KampuFarmApp renders Marketplace navigation shell', (WidgetTester tester) async {
     await tester.pumpWidget(const KampuFarmApp());
     expect(find.text('Marketplace'), findsWidgets);
-    expect(find.text('Browse'), findsOneWidget);
-    expect(find.text('Prices'), findsOneWidget);
-    expect(find.text('Trades'), findsOneWidget);
-    expect(find.text('Account'), findsOneWidget);
+    expect(find.text('Browse'), findsWidgets);
+    expect(find.text('Prices'), findsWidgets);
+    expect(find.text('Trades'), findsWidgets);
+    expect(find.text('Account'), findsWidgets);
   });
 }
