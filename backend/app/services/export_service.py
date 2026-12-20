@@ -66,6 +66,7 @@ def render_document_pdf(
     totals: List[tuple[str, str]],
     footer_note: str = "Thank you.",
     paper_size: str = "A4",
+    locale: str = "en",
 ) -> bytes:
     """Render A4 or 80mm thermal PDF using WeasyPrint when available, else FPDF2 Unicode engine."""
     wide = len(headers) > 7 and paper_size.upper() == "A4"
@@ -79,10 +80,15 @@ def render_document_pdf(
         meta_html = "".join(f"<div><strong>{escape(str(k))}:</strong> {escape(str(v))}</div>" for k, v in meta_lines)
         totals_html = "".join(f"<div class='tot'><span>{escape(str(k))}</span><span>{escape(str(v))}</span></div>" for k, v in totals)
         width_css = "80mm" if paper_size.upper() == "80MM" else ("148mm" if paper_size.upper() == "A5" else "210mm")
+        font_stack = (
+            "'WenQuanYi Micro Hei', 'Noto Sans SC', 'Noto Sans Khmer', sans-serif"
+            if locale == "zh"
+            else "'Noto Sans Khmer', 'Khmer OS', 'Inter', sans-serif"
+        )
         html = f"""
-        <html><head><meta charset="utf-8"><style>
+        <html lang="{escape(locale)}"><head><meta charset="utf-8"><style>
         @page {{ size: {"A4 landscape" if wide else width_css + " auto"}; margin: 10mm; }}
-        body {{ font-family: 'Noto Sans Khmer', 'Inter', sans-serif; font-size: 11px; color: #1e293b; }}
+        body {{ font-family: {font_stack}; font-size: 11px; color: #1e293b; }}
         h1 {{ font-size: 16px; margin: 0; color: #0f172a; }}
         .sub {{ color: #475569; margin-bottom: 10px; }}
         table {{ width: 100%; border-collapse: collapse; margin-top: 10px; }}

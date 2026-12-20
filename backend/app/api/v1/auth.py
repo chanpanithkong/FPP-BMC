@@ -55,7 +55,7 @@ class RefreshRequest(BaseModel):
 
 
 class LanguagePrefRequest(BaseModel):
-    preferred_lang: str = Field(..., pattern="^(en|km)$")
+    preferred_lang: str = Field(..., pattern="^(en|km|zh)$")
 
 
 class ChangePasswordRequest(BaseModel):

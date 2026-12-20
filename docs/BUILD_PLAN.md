@@ -25,5 +25,5 @@ Inside a phase build master-data modules before transactional ones.
 - [x] Docker start checked from an empty installation; backup and restore tried once
 - [x] Entry in kilograms or tonnes (LOC-05) and harvest bulletin PDF
 - [x] Load check at pilot size, results in `docs/TRACEABILITY.md`
-- [ ] Double load with several backend servers (NFR-09)
-- [ ] Items under "Deferred" and the criteria still open in `docs/TRACEABILITY.md`
+- [x] Full `srs-fullstack-builder` architecture upgrade: separated `frontend-web` (:8080) & `frontend-admin` (:8081), zero-PII `/api/v1/public/storefront`, Redis 7 + standalone `worker`, `/api/v1/system/health` & `/system/backup/export`, `/api/v1/reports/journal`, 3-view RBAC Matrix, trilingual EN/KM/ZH with SVG flag switcher, and production `.env.production.example`
+- [ ] External / go-live only: multi-server double-load test (`NFR-09`), SMS gateway, bank KHQR contract, and Telegram bot token (tracked in `docs/TRACEABILITY.md`)

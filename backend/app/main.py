@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.api.v1 import access, agreements, channels, farming, governance, grading, harvest, logistics, lots, market, negotiation, orders, reputation, settlement, workspace
+from app.api.v1 import access, agreements, channels, farming, governance, grading, harvest, logistics, lots, market, negotiation, orders, public, reputation, settlement, system, workspace
 from app.core.config import get_settings
 from app.core.idempotency import IdempotencyMiddleware
 from app.core.database import AsyncSessionLocal, Base, engine
@@ -167,7 +167,9 @@ api_routers = [
     settlement.router,
     reputation.router,
     channels.router,
+    system.router,
     governance.router,
+    public.router,
     # __MODULE_ROUTERS__
 ]
 for r in api_routers:

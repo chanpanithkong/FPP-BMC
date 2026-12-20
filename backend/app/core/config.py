@@ -27,6 +27,8 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://localhost:8080",
         "http://127.0.0.1:8080",
+        "http://localhost:8081",
+        "http://127.0.0.1:8081",
         "http://localhost:3001",
         "http://127.0.0.1:3001",
         "http://localhost",
@@ -38,6 +40,8 @@ class Settings(BaseSettings):
     CASH_CLOSING_TOLERANCE_USD: float = 2.00
 
     UPLOAD_DIR: str = "./uploads"
+    BACKUP_DIR: str = "/backups"
+    REDIS_URL: str = ""
     MINIO_ENDPOINT: str = ""
     MINIO_ACCESS_KEY: str = ""
     MINIO_SECRET_KEY: str = ""

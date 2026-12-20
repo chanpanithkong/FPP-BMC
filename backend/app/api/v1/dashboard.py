@@ -1,7 +1,8 @@
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,7 +12,7 @@ from app.core.memo import remember
 from app.core.deps import CurrentUser, require_permission
 from app.models.access import Organization, Verification
 from app.models.auth import AuditLog, User
-from app.models.farming import Farm, Season
+from app.models.farming import Crop, Farm, Season
 from app.models.contract import Acceptance, Agreement
 from app.models.finance import Invoice, Payment, Refund
 from app.models.fulfilment import Dispute, Inspection, Shipment
@@ -26,13 +27,26 @@ from app.services.resource import jsonable
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 
+def _period_start(period: str):
+    now = clock.now()
+    if period == "TODAY":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "7D":
+        return now - timedelta(days=7)
+    if period == "MTD":
+        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
 @router.get("/summary")
 async def dashboard_summary(
+    period: str = Query(default="YTD", pattern="^(TODAY|7D|MTD|YTD)$"),
     current_user: CurrentUser = Depends(require_permission("dashboard", "view")),
     db: AsyncSession = Depends(get_db),
 ):
     """KPI cards for the selected organization. Staff see market totals inside the modules they are granted."""
     cu, org = current_user, current_user.org_id
+    since = _period_start(period)
     kpis: list[dict[str, Any]] = []
 
     async def one(stmt: Any) -> Decimal:
@@ -103,6 +117,43 @@ async def dashboard_summary(
             months[d.strftime("%b %Y")] = months.get(d.strftime("%b %Y"), Decimal(0)) + Decimal(str(q))
         series = [{"label": k, "expected_kg": float(v)} for k, v in months.items()]
 
+    # Dual-series financial/volume trend & crop mix for Recharts executive cards
+    revenue_series: list[dict[str, Any]] = []
+    if can("settlement") or can("orders"):
+        inv_rows = (
+            await db.execute(
+                select(Invoice.created_at, Invoice.due, Invoice.paid)
+                .where(Invoice.created_at >= since)
+                .order_by(Invoice.created_at.asc())
+                .limit(500)
+            )
+        ).all()
+        buckets: dict[str, dict[str, Decimal]] = {}
+        fmt_key = "%d %b" if period in ("TODAY", "7D", "MTD") else "%b %Y"
+        for dt, due, paid in inv_rows:
+            k = dt.strftime(fmt_key)
+            b = buckets.setdefault(k, {"invoiced": Decimal(0), "collected": Decimal(0)})
+            b["invoiced"] += Decimal(str(due or 0))
+            b["collected"] += Decimal(str(paid or 0))
+        revenue_series = [
+            {"label": k, "invoiced_usd": float(v["invoiced"]), "collected_usd": float(v["collected"])}
+            for k, v in buckets.items()
+        ]
+
+    mix: list[dict[str, Any]] = []
+    if can("listings"):
+        crop_mix_rows = (
+            await db.execute(
+                select(Crop.name_en, func.count(Listing.id))
+                .join(Crop, Crop.id == Listing.crop_id)
+                .where(Listing.status == "PUBLISHED")
+                .group_by(Crop.name_en)
+                .order_by(func.count(Listing.id).desc())
+                .limit(5)
+            )
+        ).all()
+        mix = [{"name": str(name), "value": int(cnt)} for name, cnt in crop_mix_rows]
+
     # Own actions only. The full audit trail belongs to administrators.
     stmt = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(10)
     if cu.role_code != "SUPER_ADMIN":
@@ -110,8 +161,11 @@ async def dashboard_summary(
     recent = (await db.execute(stmt)).scalars().all()
     return ok(
         {
+            "period": period,
             "kpis": kpis,
             "series": series,
+            "revenue_series": revenue_series,
+            "mix": mix,
             "recent_activity": [
                 {"action": a.action, "entity_type": a.entity_type, "entity_id": a.entity_id, "created_at": jsonable(a.created_at)}
                 for a in recent

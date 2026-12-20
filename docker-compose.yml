@@ -15,6 +15,18 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   minio:
     image: bitnamilegacy/minio:latest
     restart: unless-stopped
@@ -27,15 +39,16 @@ services:
   backend:
     build: ./backend
     restart: unless-stopped
-    # Migrations and timed jobs are safe to repeat, so several web processes may run.
     command: sh -c "alembic upgrade head && exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w $${WEB_PROCESSES} --keep-alive 75 -b 0.0.0.0:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-kampufarm_app}:${POSTGRES_PASSWORD:-change_me_db_password}@postgres:5432/${POSTGRES_DB:-kampufarm_prod}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change_me_to_a_random_64_char_secret}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       PHONE_HASH_KEY: ${PHONE_HASH_KEY:-change_me_to_another_random_secret}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
       REQUIRE_STAFF_MFA: ${REQUIRE_STAFF_MFA:-false}
+      ENABLE_BACKGROUND_WORKER: "false"
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
@@ -44,6 +57,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kampufarm_minio}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
+      BACKUP_DIR: /backups
       WEB_PROCESSES: ${WEB_PROCESSES:-3}
       TZ: Asia/Phnom_Penh
     volumes:
@@ -57,6 +71,30 @@ services:
       start_period: 60s
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-kampufarm_app}:${POSTGRES_PASSWORD:-change_me_db_password}@postgres:5432/${POSTGRES_DB:-kampufarm_prod}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change_me_to_a_random_64_char_secret}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      PHONE_HASH_KEY: ${PHONE_HASH_KEY:-change_me_to_another_random_secret}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kampufarm_minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
+      TZ: Asia/Phnom_Penh
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   pg_backup:
@@ -77,7 +115,6 @@ services:
         mkdir -p /backups
         while true; do
           TS=$$(date +%Y%m%d_%H%M%S)
-          # A dump counts only once pg_restore can read it. A failure is logged and tried again after 5 minutes.
           if pg_dump -Fc -f /backups/incoming.dump && pg_restore -l /backups/incoming.dump > /dev/null && gzip -c /backups/incoming.dump > /backups/incoming.gz; then
             mv /backups/incoming.gz "/backups/kampufarm_prod_$$TS.dump.gz"
             echo "Backup written: kampufarm_prod_$$TS.dump.gz"
@@ -89,14 +126,27 @@ services:
           find /backups -name "kampufarm_prod_*.dump.gz" -mtime +14 -delete || true
           sleep 86400
         done
-    # The tables exist once the backend is healthy, so the first backup is complete.
     depends_on:
       backend:
         condition: service_healthy
 
-  frontend:
+  frontend_web:
     build:
-      context: ./frontend
+      context: ./frontend-web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      BACKEND_INTERNAL_URL: http://backend:8000
+      TZ: Asia/Phnom_Penh
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend_admin:
+    build:
+      context: ./frontend-admin
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     restart: unless-stopped
@@ -112,15 +162,18 @@ services:
     image: nginx:1.25-alpine
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:80"
+      - "${WEB_PORT:-8080}:80"
+      - "${ADMIN_PORT:-8081}:81"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - frontend
+      - frontend_web
+      - frontend_admin
       - backend
 
 volumes:
   pg_data:
+  redis_data:
   minio_data:
   uploads:
   pg_backups:

@@ -45,7 +45,7 @@ class SettingsUpdate(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     vat_tin: Optional[str] = None
-    default_lang: Optional[str] = Field(default=None, pattern="^(en|km)$")
+    default_lang: Optional[str] = Field(default=None, pattern="^(en|km|zh)$")
     exchange_rate_khr: Optional[Decimal] = Field(default=None, gt=0)
     vat_rate_pct: Optional[Decimal] = Field(default=None, ge=0, le=100)
     khr_rounding_step: Optional[int] = Field(default=None, ge=1)

@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background-ch: 0.985 0.004 165;
+  --foreground-ch: 0.19 0.02 200;
+  --card-ch: 1 0 0;
+  --card-foreground-ch: 0.19 0.02 200;
+  --popover-ch: 1 0 0;
+  --popover-foreground-ch: 0.19 0.02 200;
+  --primary-ch: 0.46 0.1 168;
+  --primary-foreground-ch: 0.985 0.01 165;
+  --secondary-ch: 0.945 0.008 175;
+  --secondary-foreground-ch: 0.24 0.03 190;
+  --muted-ch: 0.955 0.006 170;
+  --muted-foreground-ch: 0.46 0.018 195;
+  --accent-ch: 0.935 0.025 168;
+  --accent-foreground-ch: 0.28 0.07 168;
+  --border-ch: 0.875 0.01 175;
+  --input-ch: 0.815 0.012 175;
+  --ring-ch: 0.56 0.11 168;
+  --success-ch: 0.46 0.115 155;
+  --success-soft-ch: 0.945 0.04 155;
+  --warning-ch: 0.5 0.125 70;
+  --warning-soft-ch: 0.955 0.06 90;
+  --info-ch: 0.48 0.135 245;
+  --info-soft-ch: 0.945 0.035 245;
+  --danger-ch: 0.52 0.19 27;
+  --danger-soft-ch: 0.95 0.035 27;
+}
+
+[data-theme="dark"] {
+  --background-ch: 0.155 0.012 200;
+  --foreground-ch: 0.95 0.008 170;
+  --card-ch: 0.205 0.014 200;
+  --card-foreground-ch: 0.95 0.008 170;
+  --popover-ch: 0.23 0.014 200;
+  --popover-foreground-ch: 0.95 0.008 170;
+  --primary-ch: 0.72 0.11 168;
+  --primary-foreground-ch: 0.18 0.03 170;
+  --secondary-ch: 0.265 0.016 200;
+  --secondary-foreground-ch: 0.94 0.008 170;
+  --muted-ch: 0.245 0.014 200;
+  --muted-foreground-ch: 0.72 0.02 185;
+  --accent-ch: 0.295 0.03 175;
+  --accent-foreground-ch: 0.93 0.02 168;
+  --border-ch: 0.31 0.014 200;
+  --input-ch: 0.38 0.016 200;
+  --ring-ch: 0.65 0.1 168;
+  --success-ch: 0.78 0.13 155;
+  --success-soft-ch: 0.3 0.05 155;
+  --warning-ch: 0.83 0.13 85;
+  --warning-soft-ch: 0.32 0.06 80;
+  --info-ch: 0.79 0.1 245;
+  --info-soft-ch: 0.3 0.06 245;
+  --danger-ch: 0.77 0.14 25;
+  --danger-soft-ch: 0.32 0.08 25;
+}
+
+html { font-size: 17.5px; color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+html[data-text="sm"] { font-size: 15.5px; }
+html[data-text="md"] { font-size: 17.5px; }
+html[data-text="lg"] { font-size: 19px; }
+html[data-text="xl"] { font-size: 20.5px; }
+
+body {
+  background-color: oklch(var(--background-ch));
+  color: oklch(var(--foreground-ch));
+  font-family: ui-sans-serif, system-ui, "Kantumruy Pro", "Noto Sans SC", sans-serif;
+  font-size: 0.875rem;
+  -webkit-font-smoothing: antialiased;
+}
+
+.khmer-safe { line-height: 1.75; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+@keyframes shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    oklch(var(--muted-ch)) 25%,
+    oklch(var(--card-ch)) 50%,
+    oklch(var(--muted-ch)) 75%
+  );
+  background-size: 800px 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
