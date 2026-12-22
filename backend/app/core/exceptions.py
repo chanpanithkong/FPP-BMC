@@ -10,6 +10,7 @@ class AppException(HTTPException):
         message: str,
         message_km: Optional[str] = None,
         details: Optional[Any] = None,
+        headers: Optional[Dict[str, str]] = None,
     ):
         self.code = code
         self.message = message
@@ -17,6 +18,7 @@ class AppException(HTTPException):
         self.details = details
         super().__init__(
             status_code=status_code,
+            headers=headers,
             detail={
                 "success": False,
                 "error": {

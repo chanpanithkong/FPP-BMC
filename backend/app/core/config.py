@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "./uploads"
     BACKUP_DIR: str = "/backups"
     REDIS_URL: str = ""
+    # Limits per minute (429 RATE_LIMITED), counted in Redis. nginx adds a limit per address in front. 0 switches one off.
+    USER_REQUESTS_PER_MINUTE: int = 600
+    LOGINS_PER_MINUTE: int = 30  # per address: one address may be a whole village behind one mobile gateway
+    CODES_PER_MINUTE: int = 10
     MINIO_ENDPOINT: str = ""
     MINIO_ACCESS_KEY: str = ""
     MINIO_SECRET_KEY: str = ""

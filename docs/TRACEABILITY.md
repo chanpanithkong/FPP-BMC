@@ -165,6 +165,7 @@ Update this file as each requirement is implemented. `O` (optional) requirements
 | Google Maps in the pin picker | Built, but never tried with a real key. Set `NEXT_PUBLIC_GOOGLE_MAPS_KEY` and rebuild. Without a key: current position of the phone, or typed numbers and a landmark. |
 | Photos in offline field updates | A photo needs a connection. Add it with a correction later. |
 | Offline work in the phone app | The phone app has no field updates. Use the console in the phone's browser. |
+| Short-lived cached reads in Redis (12.3) | Market order and totals are reused for up to 15 seconds inside each web process instead (`MARKET_CACHE_SECONDS`). |
 
 ## Controls added on 22 December 2026
 
@@ -178,7 +179,10 @@ Update this file as each requirement is implemented. `O` (optional) requirements
 | Appendix L import | CSV files, trial run by default, quarantine file, signed control totals, safe to repeat | `app/tools/import_data.py` | `test_srs_controls.py` |
 | 12.4 offline | Field updates wait on the device and are sent once. If the season changed meanwhile, the person decides. The public catalogue shows a saved copy with its time | `frontend-admin/src/lib/offline.ts`, `public/sw.js`, `frontend-web/src/lib/api.ts` | tried in a browser |
 | NFR-03, SEC-19 map | One circle per province at its published centre | `/public/map`, `app/services/geo.py` | `test_srs_controls.py` |
-| SEC-26 backups | Database and uploaded files, encrypted and signed. The restore script refuses changed files and non-empty targets | `backup/` | tried with Docker |
+| SEC-26, NFR-35 backups | Full backup once a day; every database change and new file within about a minute; encrypted and signed; a second place on another machine (`BACKUP_SECOND_DIR`). Recovery to the end or to a chosen moment. Changed files, a missing change file and non-empty targets are refused | `backup/`, `app/api/v1/system.py` | tried with Docker, `test_srs_remaining.py` |
+| SEC-13 badges | A lot shows a certificate only after a reviewer approved the evidence, only if it was picked inside the period, always with the end date, and never after it. Also for the farm and crop only | `app/api/v1/certifications.py`, `app/services/badges.py`, screen `/far/certifications` | `test_srs_remaining.py` |
+| SEC-23 clean-up | Sign-in history, ended sessions and read notifications, after periods an administrator sets. Off until then, because the SRS leaves the periods to the advisers. Records about an open dispute, disputed shortfall, complaint or appeal stay, and so do all records of the people in it. Trades, payments, files, audit log and operation keys are never deleted | `app/services/retention.py`, Settings | `test_srs_remaining.py` |
+| 12.3 and 18 request limits | Counted in Redis for all web processes, 429 `RATE_LIMITED` with `Retry-After`. If Redis is away, each process counts for itself | `app/core/limits.py` | `test_srs_remaining.py` |
 
 Without a connection, the console opens only on `https` or `localhost`, because browsers allow stored pages only there. On plain `http` an update is saved only while the page is already open.
 

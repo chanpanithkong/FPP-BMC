@@ -11,6 +11,7 @@ from app.core.database import Base
 from app.models.base import JSONType
 from app.models.kf_base import QTY, RATE, DocMixin, MasterMixin, UTCDateTime, fk
 
+CERTIFICATION_TRANSITIONS = {"SUBMITTED": ["APPROVED", "REJECTED"], "APPROVED": ["REVOKED", "EXPIRED"]}
 SEASON_TRANSITIONS = {"OPEN": ["HARVESTING"], "HARVESTING": ["CLOSED"]}
 STAGES = ("PLANTED", "VEGETATIVE", "FLOWERING", "FRUITING", "MATURING", "HARVESTING")
 MILESTONE_KINDS = ("FORECAST_REVIEW", "PICKING_READINESS", "FIELD_TASK")
@@ -125,3 +126,21 @@ class Milestone(Base, MasterMixin):
     target_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     owner_id: Mapped[uuid.UUID] = fk("users")
     completed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True, index=True)
+
+
+class Certification(Base, DocMixin):
+    """SEC-13: a certificate of a farm for one crop. Lots picked inside its period show a badge after a reviewer approved the evidence."""
+
+    __tablename__ = "certifications"
+
+    farm_id: Mapped[uuid.UUID] = fk("farms")
+    crop_id: Mapped[uuid.UUID] = fk("crops")
+    scheme: Mapped[str] = mapped_column(String(80), nullable=False)
+    certificate_no: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    issuer: Mapped[str] = mapped_column(String(150), nullable=False)
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
+    valid_until: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    evidence_ref: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    submitted_by: Mapped[uuid.UUID] = fk("users")
+    review_by: Mapped[Optional[uuid.UUID]] = fk("users", nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

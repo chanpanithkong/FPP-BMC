@@ -21,7 +21,7 @@ from app.models.harvest import Lot, SupplyPool
 from app.models.kf_base import ZERO
 from app.models.trade import Allocation, Order, OrderLine
 from app.schemas.common import ok
-from app.services import stock
+from app.services import badges, stock
 from app.services.capacity import lock_pool, lot_free, my_season_ids
 from app.services.common import get_system_settings
 from app.services.export_service import render_document_pdf
@@ -54,11 +54,12 @@ async def lot_view(a: Act, rows: Sequence[Lot]) -> list[dict[str, Any]]:
     held = await stock.balances(a.db, [x.id for x in rows])
     parents = {c: p for c, p in (await a.db.execute(select(LotLink.child_id, Lot.lot_code).join(Lot, Lot.id == LotLink.parent_id).where(LotLink.child_id.in_([x.id for x in rows])))).all()} if rows else {}
     mine = set((await a.db.execute(own_lot_ids(a))).scalars().all()) if a.org_id else set()
+    certified = await badges.of_lots(a.db, rows)
     out = []
     for x in rows:
         on = held[x.id]
         out.append({**serialize(x), "free": jsonable(await lot_free(a.db, x)), "qr_ref": f"KF:{x.lot_code}", "at_farm": jsonable(on.get("FARM", ZERO)), "in_transit": jsonable(on.get("TRANSIT", ZERO)),
-                    "with_buyer": jsonable(on.get("BUYER", ZERO)), "parent_label": parents.get(x.id), "is_mine": x.id in mine})
+                    "with_buyer": jsonable(on.get("BUYER", ZERO)), "parent_label": parents.get(x.id), "is_mine": x.id in mine, "badges": certified.get(x.id, [])})
     return await add_labels(a.db, out)
 
 
@@ -376,6 +377,7 @@ async def trace(a: Act, lot: Lot) -> dict[str, Any]:
         "path": [{"lot_id": i, "lot_code": by_id[i].lot_code, "weight": by_id[i].measured, "state": by_id[i].state} for i in chain],
         "season": {"doc_no": season.doc_no, "planted_on": season.planted_on}, "crop": {"name_en": crop.name_en, "name_km": crop.name_km, "variety": crop.variety, "grade_spec": crop.grade_scheme.get(lot.grade)},
         "farm": {"display_name": farm.display_name, "province": farm.province, "public_area": farm.public_area, "verified": farm.verified},
+        "badges": (await badges.of_lots(a.db, [lot]))[lot.id],
         "weighed": {"net": reading.net, "at": reading.measured_at} if reading else None,
         "events": [{"lot_code": by_id[m.lot_id].lot_code, "reason": m.reason, "custody": m.custody, "delta": m.delta, "at": m.at_time} for m in events],
         "shipments": [{"doc_no": n, "status": s, "dispatched_at": d, "delivered_at": e, "quantity": q} for n, s, d, e, q in trips],

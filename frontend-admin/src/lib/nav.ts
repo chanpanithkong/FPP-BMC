@@ -3,7 +3,7 @@
 // lib/locales/km.json via tr(). `module` must match a key in backend app/core/rbac.py MODULES.
 import type { LucideIcon } from "lucide-react";
 import {
-  Banknote, Bell, BellRing, BookmarkCheck, CalendarCheck, CalendarDays, CalendarRange, Boxes, CircleAlert, ClipboardList, Eye, FileSignature, Gavel, Grid2x2, Handshake, Image, Landmark, Layers,
+  Award, Banknote, Bell, BellRing, BookmarkCheck, CalendarCheck, CalendarDays, CalendarRange, Boxes, CircleAlert, ClipboardList, Eye, FileSignature, Gavel, Grid2x2, Handshake, Image, Landmark, Layers,
   LayoutDashboard, ListChecks, MapPin, Package, PackageCheck, ReceiptText, ScrollText, Search, SearchCheck, Settings, ShieldCheck, ShoppingBasket, Sprout, Store, Tag, Target, Tractor, TrendingUp, UserCheck, Users, Wheat,
   ArrowLeftRight, Camera, ChartColumn, ClipboardCheck, Download, FilePen, Flag, History, Link2, MessageSquare, QrCode, Route, Scale, Send, Split, Star, Truck, Undo2, Webhook, Weight,
 } from "lucide-react";
@@ -45,6 +45,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/far/plots", label: "Plots", icon: Grid2x2, module: "farms" },
       { href: "/far/locations", label: "Pickup locations", icon: MapPin, module: "farms" },
       { href: "/far/mandates", label: "Cooperative mandates", icon: FileSignature, module: "farms" },
+      { href: "/far/certifications", label: "Certificates", icon: Award, module: "listings" },
     ],
   },
   {
@@ -240,6 +241,7 @@ export const SEARCH_PREFIX_ROUTES: { prefix: string; href: string }[] = [
   { prefix: "PAY-", href: "/pay/intents" },
   { prefix: "INV-", href: "/pay/invoices" },
   { prefix: "CMP-", href: "/rat/complaints" },
+  { prefix: "CER-", href: "/far/certifications" },
   { prefix: "VER-", href: "/iam/verifications" },
 ];
 // Fallback list page for free-text searches.

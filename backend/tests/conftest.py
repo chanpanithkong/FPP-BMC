@@ -21,6 +21,7 @@ else:
     _tmp_db.close()
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp_db.name}"
 os.environ["ENVIRONMENT"] = "test"
+os.environ["USER_REQUESTS_PER_MINUTE"] = "0"  # one test user may send hundreds of requests in a second
 os.environ["MARKET_CACHE_SECONDS"] = "0"  # tests write and read within the same second
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="kf-test-uploads-")
 

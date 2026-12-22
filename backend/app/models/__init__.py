@@ -35,6 +35,7 @@ from app.models.farming import (  # noqa: E402
     Season,
     Observation,
     Milestone,
+    Certification,
 )
 from app.models.harvest import (  # noqa: E402
     Forecast,

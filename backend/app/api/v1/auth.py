@@ -12,6 +12,7 @@ from app.core import clock
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, get_current_user
 from app.core.config import get_settings
+from app.core.limits import limit
 from app.core.exceptions import AppException, conflict, not_found, unauthorized, unprocessable
 from app.core.rbac import ROLE_DEFINITIONS
 from app.core.security import (
@@ -33,7 +34,6 @@ from app.services import identity
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Simple in-memory sliding window rate limiter for /auth/login (SEC-003: max 10 attempts/min per IP)
-_login_attempts: Dict[str, list[float]] = {}
 
 
 class LoginRequest(BaseModel):
@@ -123,12 +123,7 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ):
     ip = get_client_ip(request)
-    now_ts = datetime.now(timezone.utc).timestamp()
-    recent = [t for t in _login_attempts.get(ip, []) if now_ts - t < 60]
-    if len(recent) >= 30:
-        raise unauthorized("ERR_RATE_LIMITED", "Too many login attempts. Please retry in 1 minute.")
-    recent.append(now_ts)
-    _login_attempts[ip] = recent
+    await limit(f"login:{ip}", get_settings().LOGINS_PER_MINUTE, message="Too many sign-in attempts", message_km="ការព្យាយាមចូលច្រើនពេក")
 
     by_phone = payload.phone is not None
     if by_phone:
@@ -242,11 +237,7 @@ async def challenge(payload: ChallengeRequest, request: Request, db: AsyncSessio
     """API-IAM-028: send a one-time code. The answer is the same for unknown phones."""
     phone = identity.normalize_phone(payload.phone)
     ip = get_client_ip(request)
-    now_ts = datetime.now(timezone.utc).timestamp()
-    recent = [t for t in _login_attempts.get(f"otp:{ip}", []) if now_ts - t < 60]
-    if len(recent) >= 10:
-        raise AppException(429, "RATE_LIMITED", "Too many codes requested. Retry in 1 minute.", "សំណើលេខកូដច្រើនពេក។ សូមរង់ចាំ ១ នាទី។")
-    _login_attempts[f"otp:{ip}"] = recent + [now_ts]
+    await limit(f"code:{ip}", get_settings().CODES_PER_MINUTE, message="Too many codes requested", message_km="សំណើលេខកូដច្រើនពេក")
     user = (await db.execute(select(User).where(User.phone_hash == identity.phone_hash(phone)))).scalar_one_or_none()
     data: Dict[str, Any] = {"sent": True, "expires_in": get_settings().OTP_TTL_SECONDS}
     if user is not None and user.is_active:

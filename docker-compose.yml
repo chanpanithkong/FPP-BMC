@@ -7,8 +7,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-kampufarm_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_db_password}
       TZ: Asia/Phnom_Penh
+    # pg_hba.conf lets pg_backup receive every change. PostgreSQL keeps at most 10 GB of changes while pg_backup is away.
+    command: ["postgres", "-c", "hba_file=/etc/kampufarm/pg_hba.conf", "-c", "max_slot_wal_keep_size=10GB"]
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./backup/pg_hba.conf:/etc/kampufarm/pg_hba.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kampufarm_app} -d ${POSTGRES_DB:-kampufarm_prod}"]
       interval: 10s
@@ -59,6 +62,9 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
       BACKUP_DIR: /backups
       WEB_PROCESSES: ${WEB_PROCESSES:-3}
+      USER_REQUESTS_PER_MINUTE: ${USER_REQUESTS_PER_MINUTE:-600}
+      LOGINS_PER_MINUTE: ${LOGINS_PER_MINUTE:-30}
+      CODES_PER_MINUTE: ${CODES_PER_MINUTE:-10}
       TZ: Asia/Phnom_Penh
     volumes:
       - pg_backups:/backups:ro
@@ -116,6 +122,8 @@ services:
       TZ: Asia/Phnom_Penh
     volumes:
       - pg_backups:/backups
+      # A second place on another disk or machine. Without BACKUP_SECOND_DIR it is the same volume, and nothing is copied twice.
+      - ${BACKUP_SECOND_DIR:-pg_backups}:/second
       - minio_data:/data/minio:ro
       - uploads:/data/uploads:ro
     depends_on:

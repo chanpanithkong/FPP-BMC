@@ -6,6 +6,7 @@ import { Building2, Coins, Database, Download, HardDrive, Save, ScrollText, Shie
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
 import { Badge, Button, Card, cn, Input, PageHeader, Select, StatCard } from "@/components/ui";
+import { Retention } from "@/components/settings/retention";
 import { ExchangeRates } from "@/components/settings/exchange-rates";
 import { RbacMatrixPanel } from "@/components/settings/rbac-matrix-panel";
 
@@ -213,6 +214,7 @@ export default function SettingsPage() {
               ))}
             </div>
           </Card>
+          <Retention editable={editable} />
           <Card className="p-5">
             <h2 className="mb-3 text-sm font-semibold">{tr("Database Row Counts")}</h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

@@ -183,6 +183,28 @@ export const RESOURCES: Record<string, Resource> = {
       { key: "edit", label: "Edit", perm: "update", path: "/locations/{id}", edit: true, tone: "outline", when: (r, c) => c.canSell && "row_version" in r, fields: [{ name: "pin", label: "Place on the map", type: "pin" }, { name: "latitude", label: "Latitude", type: "number" }, { name: "longitude", label: "Longitude", type: "number" }, { name: "instructions", label: "Landmark and directions", type: "textarea" }, { name: "consent_ref", label: "Consent evidence", type: "evidence" }] },
     ],
   },
+  "far/certifications": {
+    title: "Certificates", purpose: "A reviewed certificate puts a badge with its end date on the lots of one farm and crop.", api: "/certifications", module: "listings", search: true, name: (r) => `${r.scheme} · ${r.certificate_no}`,
+    cols: [
+      { key: "doc_no", label: "Number", sort: true }, { key: "scheme", label: "Certificate" }, { key: "certificate_no", label: "Certificate number" }, { key: "farm_label", label: "Farm" }, { key: "crop_label", label: "Crop" }, { key: "issuer", label: "Issued by", detail: true },
+      { key: "valid_from", label: "Valid from", type: "date", detail: true }, { key: "valid_until", label: "Valid until", type: "date", sort: true }, { key: "status", label: "Status", type: "status" },
+      { key: "submitted_by_label", label: "Submitted by", detail: true }, { key: "review_by_label", label: "Reviewed by", detail: true }, { key: "reason", label: "Reason", detail: true }, { key: "evidence_ref", label: "Evidence", type: "evidence", detail: true },
+    ],
+    filters: [status("SUBMITTED", "APPROVED", "REJECTED", "REVOKED", "EXPIRED")],
+    create: {
+      label: "Submit certificate", when: (c) => c.canSell,
+      fields: [
+        { name: "farm_id", label: "Farm", type: "ref", ref: MY_FARMS, required: true }, { name: "crop_id", label: "Crop", type: "ref", ref: CROPS, required: true },
+        { name: "scheme", label: "Certificate", required: true, hint: "For example: CamGAP or organic" }, { name: "certificate_no", label: "Certificate number", required: true }, { name: "issuer", label: "Issued by", required: true },
+        { name: "valid_from", label: "Valid from", type: "date", required: true }, { name: "valid_until", label: "Valid until", type: "date", required: true }, { name: "evidence_ref", label: "Photo or PDF of the certificate", type: "evidence", required: true },
+      ],
+    },
+    actions: [
+      { key: "approve", label: "Approve", path: "/certifications/{id}/decide", fixed: { decision: "APPROVE" }, when: (r, c) => r.status === "SUBMITTED" && c.reviewer && r.submitted_by !== c.userId, note: "Check the number, the farm, the crop and the end date against the file first." },
+      { key: "reject", label: "Reject", path: "/certifications/{id}/decide", fixed: { decision: "REJECT" }, fields: [REASON], tone: "danger", when: (r, c) => r.status === "SUBMITTED" && c.reviewer && r.submitted_by !== c.userId },
+      { key: "revoke", label: "Remove badge", path: "/certifications/{id}/revoke", fields: [REASON], tone: "danger", when: (r, c) => r.status === "APPROVED" && c.reviewer && r.submitted_by !== c.userId },
+    ],
+  },
   "far/mandates": {
     title: "Cooperative mandates", purpose: "What a cooperative may sell for a farm, how much and until when.", api: "/mandates", module: "farms", name: (r) => `${r.farm_label} → ${r.agent_label}`,
     cols: [

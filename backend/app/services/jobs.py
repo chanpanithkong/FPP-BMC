@@ -15,13 +15,13 @@ from app.core.database import AsyncSessionLocal, engine
 from app.models.access import Organization, Verification
 from app.models.auth import BackgroundJobRun
 from app.models.contract import Agreement
-from app.models.farming import Farm, Season
+from app.models.farming import Certification, Farm, Season
 from app.models.finance import Intent, Payment
 from app.models.harvest import Forecast, Readiness, SupplyPool
 from app.models.market import Listing
 from app.models.search_copy import refresh as refresh_search_copy
 from app.models.trade import Auction, Counter, Offer, Order, Reservation
-from app.services import alerts, capacity, reconcile
+from app.services import alerts, capacity, reconcile, retention
 from app.services.common import record_audit_log
 
 logger = logging.getLogger("app.worker")
@@ -74,6 +74,16 @@ async def expire_verifications(db: AsyncSession) -> str:
             await db.execute(update(Farm).where(Farm.organization_id == v.organization_id).values(verified=False).execution_options(synchronize_session=False))
             await alerts.queue(db, await alerts.members(db, v.organization_id), kind="VERIFICATION", title=f"Verification {v.doc_no} expired", message="Submit new evidence to publish again.", entity=v, key=f"verification-expired:{v.id}")
     return f"{len(rows)} verifications expired" if rows else ""
+
+
+async def expire_certifications(db: AsyncSession) -> str:
+    """SEC-13: a badge never outlives its certificate. The badge itself checks the date too."""
+    rows = (await db.execute(select(Certification).where(Certification.status == "APPROVED", Certification.valid_until < clock.today()).with_for_update(skip_locked=True))).scalars().all()
+    for c in rows:
+        c.status = "EXPIRED"
+        await _log(db, "EXPIRE", c, "Certificate expired")
+        await alerts.queue(db, [c.submitted_by], kind="CERTIFICATION", title=f"Certificate {c.certificate_no} expired", message="Submit the new certificate to show the badge again.", href=f"/far/certifications?open={c.id}", entity=c, key=f"certification-expired:{c.id}")
+    return f"{len(rows)} certificates expired" if rows else ""
 
 
 async def close_auctions(db: AsyncSession) -> str:
@@ -164,8 +174,18 @@ async def reconcile_ledgers(db: AsyncSession) -> str:
     return f"{found} differences, {fresh} new"
 
 
+async def clean_up(db: AsyncSession) -> str:
+    """SEC-23, once per local day: old records with a set period, never those of an open case."""
+    midnight = datetime.combine(clock.today(), datetime.min.time(), tzinfo=clock.LOCAL_TZ).astimezone(timezone.utc)
+    if (await db.execute(select(BackgroundJobRun.id).where(BackgroundJobRun.job_name == "clean_up", BackgroundJobRun.ran_at >= midnight))).first():
+        return ""
+    if not any((await retention.periods(db)).values()):
+        return ""
+    return await retention.run(db)
+
+
 JOBS: tuple[Callable[[AsyncSession], Awaitable[str]], ...] = (
-    expire_holds, expire_offers, expire_listings, expire_verifications, close_auctions, expire_agreements, expire_intents, prompt_stale_forecasts, reconcile_pools, reconcile_ledgers, dispatch_alerts, send_chat_copies,
+    expire_holds, expire_offers, expire_listings, expire_verifications, expire_certifications, close_auctions, expire_agreements, expire_intents, prompt_stale_forecasts, reconcile_pools, reconcile_ledgers, clean_up, dispatch_alerts, send_chat_copies,
 )
 
 

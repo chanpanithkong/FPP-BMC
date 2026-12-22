@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
+import { CertificateBadges } from "@/components/cell";
 import { DataTable } from "@/components/data-table";
 import { RecordPicker } from "@/components/record-picker";
 import { apiFetch, newOperationKey } from "@/lib/api";
@@ -62,6 +63,7 @@ function Trace() {
                 </li>
               ))}
             </ol>
+            {d.badges?.length > 0 && <div className="mt-4"><CertificateBadges list={d.badges} /></div>}
           </Section>
           <Section title="Shipments" flush>
             <DataTable empty="Not shipped yet" rows={d.shipments} cols={[{ key: "doc_no", label: "Shipment" }, { key: "quantity", label: "Quantity", type: "kg" }, { key: "dispatched_at", label: "Left the farm", type: "datetime" }, { key: "delivered_at", label: "Delivered", type: "datetime" }, { key: "status", label: "Status", type: "status" }]} />

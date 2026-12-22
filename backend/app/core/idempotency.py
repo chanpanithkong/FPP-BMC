@@ -26,7 +26,7 @@ RESOURCES = (
     "price-samples|price-bulletins|offers|counters|auctions|bids|reservations|orders|order-lines|allocations|"
     "agreements|acceptances|amendments|schedules|weighings|movements|lot-links|inspections|findings|decisions|disputes|"
     "shipments|cargo|handoffs|proofs|intents|payments|invoices|refunds|reviews|scores|complaints|appeals|subscriptions|"
-    "deliveries|chat-links|reports|audits|events|exports|reconciliations"
+    "deliveries|chat-links|reports|audits|events|exports|reconciliations|certifications"
 )
 _PREFIX = re.escape(get_settings().API_V1_PREFIX)
 GUARDED = re.compile(rf"^{_PREFIX}/((?:{RESOURCES})(?:/|$)|users/register$|users/[0-9a-fA-F-]+/disable$|notifications/generate$|notifications/[0-9a-fA-F-]+/acknowledge$)")

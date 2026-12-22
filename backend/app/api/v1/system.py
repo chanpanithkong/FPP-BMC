@@ -44,6 +44,14 @@ async def _check_redis(redis_url: str) -> dict[str, Any]:
         return {"status": "DEGRADED", "detail": str(exc)[:120]}
 
 
+def _recovery_point(folder: Path) -> datetime | None:
+    """Every change up to this moment is in the backup. The pg_backup service writes it about once a minute."""
+    try:
+        return datetime.strptime((folder / "recovery_point").read_text().strip(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (OSError, ValueError):
+        return None
+
+
 def _check_pg_backup(backup_dir: str) -> dict[str, Any]:
     p = Path(backup_dir)
     if not p.exists():
@@ -54,8 +62,11 @@ def _check_pg_backup(backup_dir: str) -> dict[str, Any]:
     latest = dumps[0]
     st = latest.stat()
     fresh = datetime.now(timezone.utc).timestamp() - st.st_mtime < 26 * 3600
+    point = _recovery_point(p)
+    current = point is not None and (datetime.now(timezone.utc) - point).total_seconds() < 300  # NFR-35
     return {
-        "status": "HEALTHY" if fresh and latest.suffix == ".enc" else "DEGRADED",  # late, or an old backup without encryption
+        "status": "HEALTHY" if fresh and current and latest.suffix == ".enc" else "DEGRADED",  # late, or an old backup without encryption
+        "recovery_point": point.isoformat() if point else None,
         "files": len(dumps),
         "latest_file": latest.name,
         "latest_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
@@ -106,7 +117,8 @@ async def system_health(
         {
             "name": "PG_BACKUP",
             "status": backup_status["status"],
-            "detail": f"{backup_status['files']} archives" + (f" (latest: {backup_status['latest_file']})" if backup_status["latest_file"] else ""),
+            "detail": f"{backup_status['files']} archives" + (f" (latest: {backup_status['latest_file']})" if backup_status["latest_file"] else "")
+            + (f", restorable up to {backup_status['recovery_point']}" if backup_status.get("recovery_point") else ""),
         },
         {
             "name": "TELEGRAM",

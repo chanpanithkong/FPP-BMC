@@ -16,7 +16,7 @@ export interface Ctx {
   reviewer: boolean;
 }
 
-export type ColType = "text" | "kg" | "money" | "number" | "percent" | "date" | "datetime" | "status" | "code" | "bool" | "tags" | "evidence" | "grades" | "lines" | "reasons" | "filters" | "photo" | "terms" | "criteria" | "changes" | "report" | "text-list" | "label" | "json" | "quoted";
+export type ColType = "text" | "kg" | "money" | "number" | "percent" | "date" | "datetime" | "status" | "code" | "bool" | "tags" | "evidence" | "grades" | "lines" | "reasons" | "filters" | "photo" | "terms" | "criteria" | "changes" | "report" | "text-list" | "label" | "json" | "quoted" | "badges";
 
 export interface Col {
   key: string;

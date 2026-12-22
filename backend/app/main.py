@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.api.v1 import access, agreements, channels, farming, governance, grading, harvest, logistics, lots, market, negotiation, orders, public, reputation, settlement, system, workspace
+from app.api.v1 import access, agreements, certifications, channels, farming, governance, grading, harvest, logistics, lots, market, negotiation, orders, public, reputation, settlement, system, workspace
 from app.core.config import get_settings
 from app.core.idempotency import IdempotencyMiddleware
 from app.core.database import AsyncSessionLocal, Base, engine
@@ -104,7 +104,7 @@ async def add_request_id_header(request: Request, call_next):
 
 @app.exception_handler(AppException)
 async def app_exception_handler(request: Request, exc: AppException):
-    return JSONResponse(status_code=exc.status_code, content=exc.detail)
+    return JSONResponse(status_code=exc.status_code, content=exc.detail, headers=exc.headers)
 
 
 @app.exception_handler(StaleDataError)
@@ -156,6 +156,7 @@ api_routers = [
     settings_router.router,
     access.router,
     farming.router,
+    certifications.router,
     harvest.router,
     market.router,
     negotiation.router,

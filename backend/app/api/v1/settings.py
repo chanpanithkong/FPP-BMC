@@ -14,9 +14,10 @@ from app.core.exceptions import forbidden
 from app.models.auth import Branch
 from app.models.oversight import ExchangeRate
 from app.schemas.common import ok
+from app.services import retention
 from app.services.common import get_system_settings, record_audit_log
 from app.services.fx import current_rate, latest_rate
-from app.services.resource import Body, add_labels, jsonable, serialize, utc
+from app.services.resource import Body, Reason, add_labels, jsonable, serialize, utc
 
 router = APIRouter(prefix="/settings", tags=["Settings & Administration"])
 
@@ -89,7 +90,11 @@ async def update_settings(
 ):
     s = await get_system_settings(db)
     old = await _serialize(db, s)
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "extra" in changes:  # clean-up periods have their own endpoint with limits and a reason
+        kept = {retention.KEY: (s.extra or {})[retention.KEY]} if retention.KEY in (s.extra or {}) else {}
+        changes["extra"] = {**{k: v for k, v in (changes["extra"] or {}).items() if k != retention.KEY}, **kept}
+    for k, v in changes.items():
         setattr(s, k, v)
     await record_audit_log(
         db,
@@ -150,6 +155,40 @@ async def approve_rate(body: RateNew, request: Request, cu: CurrentUser = Depend
                            old_values={"rate": jsonable(before.rate)} if before else None, new_values=jsonable({"rate": r.rate, "source": r.source, "effective_at": start, "expires_at": end}), reason=body.reason)
     await db.commit()
     return ok(_rate_view(r, await current_rate(db)))
+
+
+class RetentionEdit(Body):
+    """SEC-23. Empty means: keep for ever."""
+
+    sign_ins: Optional[int] = Field(default=None, ge=retention.MIN_DAYS, le=retention.MAX_DAYS)
+    sessions: Optional[int] = Field(default=None, ge=retention.MIN_DAYS, le=retention.MAX_DAYS)
+    notifications: Optional[int] = Field(default=None, ge=retention.MIN_DAYS, le=retention.MAX_DAYS)
+
+
+class RetentionSave(RetentionEdit):
+    reason: Reason
+
+
+@router.get("/retention")
+async def get_retention(_: CurrentUser = Depends(require_permission("settings", "view")), db: AsyncSession = Depends(get_db)):
+    return ok(await retention.preview(db, await retention.periods(db)))
+
+
+@router.post("/retention/preview")
+async def preview_retention(body: RetentionEdit, _: CurrentUser = Depends(require_permission("settings", "update")), db: AsyncSession = Depends(get_db)):
+    """What these periods would delete tonight. Changes nothing."""
+    return ok(await retention.preview(db, body.model_dump()))
+
+
+@router.put("/retention")
+async def set_retention(body: RetentionSave, request: Request, cu: CurrentUser = Depends(require_permission("settings", "update")), db: AsyncSession = Depends(get_db)):
+    s = await get_system_settings(db)
+    before = await retention.periods(db)
+    s.extra = {**(s.extra or {}), retention.KEY: body.model_dump(exclude={"reason"})}
+    await record_audit_log(db, user_id=cu.id, role_code=cu.role_code, client_ip=get_client_ip(request), endpoint=str(request.url.path), action="UPDATE", entity_type="Retention", entity_id=str(s.id),
+                           old_values=before, new_values=body.model_dump(exclude={"reason"}), reason=body.reason)
+    await db.commit()
+    return ok(await retention.preview(db, await retention.periods(db)))
 
 
 @router.get("/branches")

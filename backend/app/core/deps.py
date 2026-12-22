@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core import clock
 from app.core.config import get_settings
 from app.core.exceptions import AppException, forbidden, unauthorized
+from app.core.limits import limit
 from app.core.rbac import MEMBERSHIP_ROLES, STAFF_ROLES
 from app.core.security import decode_token
 from app.models import row_security
@@ -96,6 +97,7 @@ async def get_current_user(
         user_id = uuid.UUID(payload["sub"])
     except ValueError:
         raise unauthorized("SESSION_EXPIRED", "Malformed subject claim")
+    await limit(f"user:{user_id}", get_settings().USER_REQUESTS_PER_MINUTE)
 
     stmt = (
         select(User)

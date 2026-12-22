@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check, FileText, Minus } from "lucide-react";
+import { Award, Check, FileText, Minus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { downloadFile, getApiBase } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtKg, fmtMoney, fmtNumber, humanize } from "@/lib/format";
@@ -20,6 +20,20 @@ export function StatusBadge({ value }: { value: string }) {
 export function Photo({ id, caption, className }: { id: string; caption?: string; className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={`${getApiBase()}/media/${id}`} alt={caption ?? ""} loading="lazy" className={cn("rounded-lg border border-border object-cover", className)} />;
+}
+
+/** SEC-13: reviewed certificates only, always with the end date. */
+export function CertificateBadges({ list }: { list: Row[] }) {
+  const { tr, lang } = useAuth();
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {list.map((b) => (
+        <span key={b.scheme} title={`${b.issuer} · ${b.certificate_no}`} className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success khmer-safe">
+          <Award className="size-3.5" aria-hidden /> {b.scheme} · {tr("until {d}", { d: fmtDate(b.valid_until, lang) })}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 /** Renders one API value according to its column type. */
@@ -89,6 +103,8 @@ export function Cell({ col, row }: { col: Col; row: Row }) {
     }
     case "label":
       return <span className="khmer-safe">{tr(String(v))}</span>;
+    case "badges":
+      return Array.isArray(v) && v.length ? <CertificateBadges list={v as Row[]} /> : none;
     case "text-list":
       return Array.isArray(v) && v.length ? <span className="khmer-safe">{v.join(", ")}</span> : none;
     case "criteria":

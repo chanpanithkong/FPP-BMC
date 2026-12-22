@@ -27,4 +27,5 @@ Inside a phase build master-data modules before transactional ones.
 - [x] Load check at pilot size, results in `docs/TRACEABILITY.md`
 - [x] Full `srs-fullstack-builder` architecture upgrade: separated `frontend-web` (:8080) & `frontend-admin` (:8081), zero-PII `/api/v1/public/storefront`, Redis 7 + standalone `worker`, `/api/v1/system/health` & `/system/backup/export`, `/api/v1/reports/journal`, 3-view RBAC Matrix, trilingual EN/KM/ZH with SVG flag switcher, and production `.env.production.example`
 - [x] SRS gaps closed on 22 December 2026: row-level security, nightly checks, exchange rate history, import, encrypted backups, offline field updates, maps, Khmer first (list in `docs/TRACEABILITY.md`)
+- [x] Last technical SRS items: backups that lose at most minutes (NFR-35), certificate badges on lots (SEC-13), clean-up that respects open cases (SEC-23), request limits in Redis (12.3)
 - [ ] External / go-live only: multi-server double-load test (`NFR-09`), SMS gateway, bank KHQR contract, and Telegram bot token (tracked in `docs/TRACEABILITY.md`)
