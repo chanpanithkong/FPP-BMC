@@ -17,7 +17,8 @@ from app.models.market import Listing
 from app.models.trade import ORDER_TRANSITIONS, Allocation, Order, OrderLine, Reservation
 from app.services import alerts, capacity
 from app.services.capacity import capacity_changed, hold_expired, line_total, lock_pool, reassess
-from app.services.common import assert_transition, get_system_settings
+from app.services.common import assert_transition
+from app.services.fx import current_rate
 from app.services.resource import jsonable, next_doc_no
 
 
@@ -71,9 +72,9 @@ async def place_order(a: Act, reservation_id: uuid.UUID) -> tuple[Order, bool]:
     await capacity.check_mandate(a.db, listing)  # TS-067: a lapsed mandate creates no new commitment
     buyer = await a.find(Organization, r.buyer_id)
     kind = "PERSONAL" if buyer.kind == "INDIVIDUAL" else listing.mode
-    rate = (await get_system_settings(a.db)).exchange_rate_khr
+    rate = await current_rate(a.db)
     order = Order(doc_no=await next_doc_no(a.db, "KF"), status="PLACED", reservation_id=r.id, buyer_id=r.buyer_id, seller_id=r.seller_id, kind=kind,
-                  total=line_total(r.quantity, r.unit_price, r.currency), currency=r.currency, currency_rate=rate, placed_at=clock.now(), created_by=a.cu.id)
+                  total=line_total(r.quantity, r.unit_price, r.currency), currency=r.currency, currency_rate=rate.rate if rate else None, placed_at=clock.now(), created_by=a.cu.id)
     a.db.add(order)
     await a.db.flush()
     await convert_hold(a, pool, r, order, listing)

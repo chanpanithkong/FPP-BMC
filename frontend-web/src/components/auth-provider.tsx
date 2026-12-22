@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { apiFetch, clearTokens, getAccessToken, setTokens, type StorefrontOperator } from "@/lib/api";
+import { apiFetch, clearTokens, getAccessToken, isOffline, setTokens, type StorefrontOperator } from "@/lib/api";
 import { type Lang, setCurrentLang, translate } from "@/lib/i18n";
 
 export interface WebUser {
@@ -34,7 +34,7 @@ const Ctx = createContext<WebAuthCtx | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<WebUser | null>(null);
   const [loading, setLoading] = useState(true);
-  const [lang, setLangState] = useState<Lang>("en");
+  const [lang, setLangState] = useState<Lang>("km");
   const [operator, setOperator] = useState<StorefrontOperator | null>(null);
 
   useEffect(() => {
@@ -57,7 +57,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setCurrentLang(me.preferred_lang);
         }
       })
-      .catch(() => {
+      .catch((e) => {
+        if (isOffline(e)) return; // a lost connection does not sign anybody out
         clearTokens();
         setUser(null);
       })

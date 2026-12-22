@@ -1,30 +1,63 @@
 """Zero-PII public storefront endpoint powering frontend-web directly from live Admin/Marketplace tables."""
 from decimal import Decimal
-from typing import Any
+from typing import Any, Optional
+import uuid
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.market import listing_facts
+from app.api.v1.market import listing_facts, open_supply, stage_rules, supply_source
 from app.core import clock
 from app.core.database import get_db
-from app.models.farming import Crop, Farm
+from app.core.memo import remember
+from app.models.access import Organization
+from app.models.farming import Crop, Farm, Season
+from app.models.harvest import SupplyPool
 from app.models.market import BuyerRequest, Listing, ListingMedia, PriceBulletin
 from app.models.trade import Auction
 from app.schemas.common import ok
 from app.services.common import get_system_settings
+from app.services.fx import current_rate
+from app.services.geo import centre
 from app.services.resource import jsonable
 
 router = APIRouter(prefix="/public", tags=["Public Storefront"])
 
 
+async def _rollup(db: AsyncSession) -> list[tuple[str, uuid.UUID, int, Decimal]]:
+    """Open supply per province and crop, over the whole market. Reused for a few seconds (MARKET_CACHE_SECONDS)."""
+    async def load() -> list[tuple[str, uuid.UUID, int, Decimal]]:
+        _, _, sellable, rules = open_supply()
+        stmt = supply_source(Listing.search_province, Listing.crop_id, func.count(), func.sum(sellable)).where(*rules, sellable > 0).group_by(Listing.search_province, Listing.crop_id)
+        return [(p or "Cambodia", c, int(n), Decimal(str(q))) for p, c, n, q in (await db.execute(stmt)).all()]
+
+    return await remember("storefront-rollup", load)
+
+
+def _by_province(rows: list[tuple[str, uuid.UUID, int, Decimal]]) -> list[dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for p, _, n, q in rows:
+        e = out.setdefault(p, {"province": p, "listing_count": 0, "available_kg": Decimal(0), "crop_count": 0})
+        e["listing_count"] += n
+        e["available_kg"] += q
+        e["crop_count"] += 1
+    return [{**e, "available_kg": float(e["available_kg"])} for e in sorted(out.values(), key=lambda x: (x["listing_count"], x["available_kg"]), reverse=True)]
+
+
+@router.get("/map")
+async def public_map(db: AsyncSession = Depends(get_db)):
+    """NFR-03 / SEC-19: one pin per province, drawn at the published centre of the province. Private farm pins are never read."""
+    pins = [{**e, "latitude": c[0], "longitude": c[1]} for e in _by_province(await _rollup(db)) if (c := centre(e["province"]))]
+    return ok({"pins": pins[:50], "refreshed_at": jsonable(clock.now())})
+
+
 @router.get("/storefront")
 async def get_public_storefront(
-    crop_id: str | None = Query(default=None),
-    province: str | None = Query(default=None),
-    stage: str | None = Query(default=None),
-    q: str | None = Query(default=None),
+    crop_id: Optional[uuid.UUID] = Query(default=None),
+    province: Optional[str] = Query(default=None, max_length=80),
+    stage: Optional[str] = Query(default=None, pattern="^(GROWING|READY|AVAILABLE|growing|ready|available)?$"),
+    q: Optional[str] = Query(default=None, max_length=120),
     limit: int = Query(default=24, ge=1, le=60),
     db: AsyncSession = Depends(get_db),
 ):
@@ -33,15 +66,27 @@ async def get_public_storefront(
     """
     now = clock.now()
     settings = await get_system_settings(db)
+    rate = await current_rate(db)
 
-    # 1. Live published, non-expired listings
-    stmt = (
-        select(Listing)
-        .where(Listing.status == "PUBLISHED", Listing.expires_at > now)
-        .order_by(Listing.created_at.desc())
-        .limit(120)
-    )
-    all_listings = (await db.execute(stmt)).scalars().all()
+    # 1. Live supply. The database applies every filter, so an older listing is found too, and a suspended seller never appears.
+    _, stock, sellable, rules = open_supply()
+    rules = [*rules, sellable > 0]
+    if crop_id:
+        rules.append(Listing.crop_id == crop_id)
+    if province:
+        rules.append(func.lower(Listing.search_province) == province.strip().lower())
+    if stage:
+        rules += stage_rules(stage.upper(), stock)
+    if q and q.strip():
+        word = q.strip()
+        rules.append(or_(
+            *(c.icontains(word, autoescape=True) for c in (Listing.doc_no, Listing.headline, Listing.search_province)),
+            Listing.crop_id.in_(select(Crop.id).where(or_(*(c.icontains(word, autoescape=True) for c in (Crop.name_en, Crop.name_km, Crop.variety))))),
+            Season.farm_id.in_(select(Farm.id).where(Farm.display_name.icontains(word, autoescape=True))),
+        ))
+    source = supply_source(Listing).join(Season, Season.id == SupplyPool.season_id).where(*rules)
+    found = int((await db.execute(select(func.count()).select_from(source.with_only_columns(Listing.id).subquery()))).scalar_one())
+    all_listings = (await db.execute(source.order_by(Listing.published_at.desc(), Listing.id).limit(limit))).scalars().all()
     facts = await listing_facts(db, all_listings)
 
     # Public approved photos (metadata only; no PII)
@@ -62,53 +107,9 @@ async def get_public_storefront(
                 {"id": str(m.id), "caption": m.caption, "taken_on": str(m.taken_on)}
             )
 
-    # Build zero-PII storefront items and demand/province rankings
-    province_rollup: dict[str, dict[str, Any]] = {}
-    crop_counts: dict[str, int] = {}
-    items: list[dict[str, Any]] = []
-
+    items = []
     for r in all_listings:
-        f = facts.get(r.id)
-        if not f:
-            continue
-        avail = Decimal(str(f.get("available") or 0))
-        if avail <= 0:
-            continue
-
-        prov = str(f.get("province") or "Cambodia")
-        entry = province_rollup.setdefault(
-            prov,
-            {"province": prov, "listing_count": 0, "available_kg": Decimal(0), "crops": set()},
-        )
-        entry["listing_count"] += 1
-        entry["available_kg"] += avail
-        entry["crops"].add(str(f.get("crop_name_en") or ""))
-
-        cid = str(r.crop_id)
-        crop_counts[cid] = crop_counts.get(cid, 0) + 1
-
-        # Apply optional search filters
-        if crop_id and cid != crop_id:
-            continue
-        if province and prov.lower() != province.lower():
-            continue
-        if stage and str(f.get("stage") or "").upper() != stage.upper():
-            continue
-        if q:
-            hay = " ".join(
-                [
-                    r.doc_no or "",
-                    r.headline or "",
-                    str(f.get("crop_name_en") or ""),
-                    str(f.get("crop_name_km") or ""),
-                    str(f.get("variety") or ""),
-                    prov,
-                    str(f.get("farm_name") or ""),
-                ]
-            ).lower()
-            if q.lower() not in hay:
-                continue
-
+        f = facts[r.id]
         items.append(
             {
                 "id": str(r.id),
@@ -121,17 +122,17 @@ async def get_public_storefront(
                 "currency": r.currency,
                 "minimum": float(r.minimum),
                 "step": float(r.step),
-                "available": float(avail),
+                "available": float(f["available"]),
                 "unit": f.get("unit") or "kg",
                 "stage": f.get("stage"),
                 "harvest_from": jsonable(f.get("harvest_from")),
                 "harvest_to": jsonable(f.get("harvest_to")),
                 "ready_on": jsonable(f.get("ready_on")),
-                "province": prov,
+                "province": f.get("province") or "Cambodia",
                 "public_area": f.get("public_area"),
                 "farm_name": f.get("farm_name"),
                 "farm_verified": bool(f.get("farm_verified")),
-                "crop_id": cid,
+                "crop_id": str(r.crop_id),
                 "crop_name_en": f.get("crop_name_en"),
                 "crop_name_km": f.get("crop_name_km"),
                 "variety": f.get("variety"),
@@ -140,19 +141,11 @@ async def get_public_storefront(
             }
         )
 
-    trending_provinces = [
-        {
-            "province": v["province"],
-            "listing_count": v["listing_count"],
-            "available_kg": float(v["available_kg"]),
-            "crop_count": len(v["crops"]),
-        }
-        for v in sorted(
-            province_rollup.values(),
-            key=lambda x: (x["listing_count"], x["available_kg"]),
-            reverse=True,
-        )[:8]
-    ]
+    rollup = await _rollup(db)
+    provinces = _by_province(rollup)
+    crop_counts: dict[str, int] = {}
+    for _, cid, n, _ in rollup:
+        crop_counts[str(cid)] = crop_counts.get(str(cid), 0) + n
 
     # 2. Active crops catalog
     crop_rows = (
@@ -204,14 +197,16 @@ async def get_public_storefront(
         await db.execute(
             select(Auction, Listing)
             .join(Listing, Listing.id == Auction.listing_id)
-            .where(Auction.status == "OPEN", Auction.closes_at > now)
+            .join(Organization, Organization.id == Listing.seller_id)
+            .where(Auction.status == "OPEN", Auction.closes_at > now, Organization.active.is_(True))
             .order_by(Auction.closes_at.asc())
             .limit(6)
         )
     ).all()
+    auction_facts = await listing_facts(db, list({l.id: l for _, l in auction_rows}.values()))
     auctions_out = []
     for a, l in auction_rows:
-        f = facts.get(l.id, {})
+        f = auction_facts[l.id]
         auctions_out.append(
             {
                 "id": str(a.id),
@@ -233,7 +228,7 @@ async def get_public_storefront(
         (await db.execute(select(func.count(Farm.id)).where(Farm.verified.is_(True), Farm.published_at.is_not(None)))).scalar() or 0
     )
     open_requests = int(
-        (await db.execute(select(func.count(BuyerRequest.id)).where(BuyerRequest.status == "OPEN"))).scalar() or 0
+        (await db.execute(select(func.count(BuyerRequest.id)).where(BuyerRequest.status == "PUBLISHED"))).scalar() or 0
     )
 
     return ok(
@@ -244,20 +239,21 @@ async def get_public_storefront(
                 "address": settings.address,
                 "phone": settings.phone,
                 "email": settings.email,
-                "exchange_rate_khr": float(settings.exchange_rate_khr),
+                "exchange_rate_khr": float(rate.rate) if rate else None,
                 "vat_rate_pct": float(settings.vat_rate_pct),
             },
             "stats": {
-                "active_listings": len(all_listings),
-                "available_listings": len(items),
+                "active_listings": sum(p["listing_count"] for p in provinces),
+                "available_listings": found,
                 "verified_farms": verified_farms,
                 "active_crops": len(crops_out),
-                "provinces_covered": len(province_rollup),
+                "provinces_covered": len(provinces),
                 "open_auctions": len(auctions_out),
                 "open_requests": open_requests,
             },
-            "listings": items[:limit],
-            "trending_provinces": trending_provinces,
+            "listings": items,
+            "refreshed_at": jsonable(now),
+            "trending_provinces": provinces[:8],
             "crops": crops_out,
             "price_bulletins": bulletins_out,
             "auctions": auctions_out,

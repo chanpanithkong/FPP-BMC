@@ -140,6 +140,9 @@ export function Terms({ t }: { t: Row }) {
           </li>
         ))}
       </ul>
+      {t.exchange_rate && (
+        <p className="khmer-safe">{tr("Exchange rate")}: $1 = ៛{Number(t.exchange_rate.rate).toLocaleString("en-US")} ({t.exchange_rate.source}){t.exchange_rate.expires_at ? `, ${tr("accept before")} ${fmtDateTime(t.exchange_rate.expires_at, lang)}` : ""}</p>
+      )}
       <p className="khmer-safe">{tr("Deposit")}: {fmtMoney(t.deposit, t.currency)} ({fmtNumber(Number(t.deposit_rate) * 100, 0)}%)</p>
       <div>
         <p className="text-xs text-muted-foreground khmer-safe">{tr("Quality criteria")}</p>

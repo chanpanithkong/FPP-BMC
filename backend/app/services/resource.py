@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.act import Act, allow, check_version, invalid, unavailable
 from app.core.config import get_settings
-from app.models import access, contract, farming, finance, fulfilment, harvest, market, oversight, trade
+from app.models import access, contract, farming, finance, fulfilment, harvest, market, oversight, row_security, trade
 from app.models.auth import AuditLog, DocumentSequence, User
 from app.schemas.common import ok
 from app.services.common import apply_sort, paginate
@@ -106,7 +106,8 @@ async def _next_in_sequence(db: AsyncSession, doc_class: str, year: int) -> int:
     if n is None:  # first document of this class this year
         await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:n))").bindparams(n=name))
         last = (await db.execute(select(DocumentSequence.last_number).where(DocumentSequence.doc_type == doc_class, DocumentSequence.year == year))).scalar() or 0
-        await db.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {name} START {int(last) + 1}"))
+        async with row_security.unrestricted(db):
+            await db.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {name} START {int(last) + 1}"))
         n = (await db.execute(take)).scalar_one()
     return int(n)
 

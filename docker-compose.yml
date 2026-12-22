@@ -61,7 +61,7 @@ services:
       WEB_PROCESSES: ${WEB_PROCESSES:-3}
       TZ: Asia/Phnom_Penh
     volumes:
-      - pg_backups:/backups
+      - pg_backups:/backups:ro
       - uploads:/app/uploads
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
@@ -90,42 +90,34 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kampufarm_minio}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
+      PAYMENT_RECEIVER_REF: ${PAYMENT_RECEIVER_REF:-KAMPUFARM-PILOT}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
       TZ: Asia/Phnom_Penh
+    volumes:
+      - uploads:/app/uploads
     depends_on:
       backend:
         condition: service_healthy
       redis:
         condition: service_healthy
 
+  # Database and uploaded files, encrypted with BACKUP_PASSPHRASE. See "Backup and restore" in README.md.
   pg_backup:
-    image: postgres:16-alpine
+    build: ./backup
     restart: unless-stopped
     environment:
       PGHOST: postgres
       PGDATABASE: ${POSTGRES_DB:-kampufarm_prod}
       PGUSER: ${POSTGRES_USER:-kampufarm_app}
       PGPASSWORD: ${POSTGRES_PASSWORD:-change_me_db_password}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-change_me_backup_passphrase}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       TZ: Asia/Phnom_Penh
     volumes:
       - pg_backups:/backups
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        mkdir -p /backups
-        while true; do
-          TS=$$(date +%Y%m%d_%H%M%S)
-          if pg_dump -Fc -f /backups/incoming.dump && pg_restore -l /backups/incoming.dump > /dev/null && gzip -c /backups/incoming.dump > /backups/incoming.gz; then
-            mv /backups/incoming.gz "/backups/kampufarm_prod_$$TS.dump.gz"
-            echo "Backup written: kampufarm_prod_$$TS.dump.gz"
-          else
-            echo "Backup FAILED" >&2
-            sleep 300
-            continue
-          fi
-          find /backups -name "kampufarm_prod_*.dump.gz" -mtime +14 -delete || true
-          sleep 86400
-        done
+      - minio_data:/data/minio:ro
+      - uploads:/data/uploads:ro
     depends_on:
       backend:
         condition: service_healthy
@@ -149,6 +141,7 @@ services:
       context: ./frontend-admin
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+        NEXT_PUBLIC_GOOGLE_MAPS_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_KEY:-}
     restart: unless-stopped
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}

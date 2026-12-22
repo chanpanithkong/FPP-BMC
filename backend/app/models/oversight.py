@@ -4,11 +4,11 @@ from decimal import Decimal
 from typing import Any, Optional
 import uuid
 
-from sqlalchemy import Boolean, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, JSONType
-from app.models.kf_base import RATE, DocMixin, LedgerMixin, MasterMixin, UTCDateTime, fk
+from app.models.kf_base import QTY, RATE, DocMixin, LedgerMixin, MasterMixin, UTCDateTime, fk
 
 COMPLAINT_TRANSITIONS = {"OPEN": ["REVIEWING"], "REVIEWING": ["CLOSED"]}
 APPEAL_TRANSITIONS = {"DRAFT": ["SUBMITTED"], "SUBMITTED": ["DECIDED"]}
@@ -163,6 +163,54 @@ class Export(Base, MasterMixin):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
     revoke_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     requested_by: Mapped[uuid.UUID] = fk("users")
+
+
+class ExchangeRate(Base, LedgerMixin):
+    """LOC-06: an approved rate with its source, direction and period. 1 base_currency = rate quote_currency."""
+
+    __tablename__ = "exchange_rates"
+
+    base_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    quote_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    rate: Mapped[Decimal] = mapped_column(RATE, nullable=False)
+    source: Mapped[str] = mapped_column(String(200), nullable=False)
+    effective_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, index=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
+    approved_by: Mapped[Optional[uuid.UUID]] = fk("users", nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    prior_rate: Mapped[Optional[Decimal]] = mapped_column(RATE, nullable=True)
+
+
+class ReconciliationException(Base, LedgerMixin):
+    """SRS 10.3.1: a difference found by the nightly check. Only the review may be added later."""
+
+    __tablename__ = "reconciliations"
+    __stamps__ = ("resolved_at", "resolved_by", "resolution")
+
+    kind: Mapped[str] = mapped_column(String(15), nullable=False, index=True)  # POOL | LOT | LOT_PLACE | ADVANCE | BALANCE | REFUND
+    source_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    source_no: Mapped[str] = mapped_column(String(120), nullable=False)
+    unit: Mapped[str] = mapped_column(String(3), nullable=False)
+    expected: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    actual: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    detail: Mapped[str] = mapped_column(String(255), nullable=False)
+    found_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, index=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True, index=True)
+    resolved_by: Mapped[Optional[uuid.UUID]] = fk("users", nullable=True)
+    resolution: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class ImportRecord(Base, LedgerMixin):
+    """Appendix L: which source row became which record, so an import can be run again safely."""
+
+    __tablename__ = "import_records"
+    __table_args__ = (UniqueConstraint("source_system", "entity", "source_id", name="uq_import_source"),)
+
+    source_system: Mapped[str] = mapped_column(String(60), nullable=False)
+    entity: Mapped[str] = mapped_column(String(20), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 __all__ = ["LedgerMixin"]

@@ -56,7 +56,7 @@ async def test_dashboard_periods_and_system_endpoints(client):
     assert journal.status_code == 200
     jd = journal.json()["data"]
     assert jd["balanced"] is True
-    assert jd["total_debit"] == jd["total_credit"]
+    assert all(t["debit"] == t["credit"] for t in jd["totals"])
 
 
 @pytest.mark.asyncio

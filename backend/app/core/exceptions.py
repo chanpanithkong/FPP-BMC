@@ -33,7 +33,7 @@ def bad_request(code: str, message: str, message_km: Optional[str] = None, detai
     return AppException(status.HTTP_400_BAD_REQUEST, code, message, message_km, details)
 
 
-def unauthorized(code: str = "ERR_TOKEN_EXPIRED", message: str = "Authentication required") -> AppException:
+def unauthorized(code: str = "SESSION_EXPIRED", message: str = "Authentication required") -> AppException:
     return AppException(status.HTTP_401_UNAUTHORIZED, code, message, "តម្រូវឱ្យផ្ទៀងផ្ទាត់អត្តសញ្ញាណ")
 
 

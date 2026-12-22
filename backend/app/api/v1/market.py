@@ -303,13 +303,27 @@ class Refine(Body):
 SEARCH_MAX = 200  # a page shows 100 at most. Up to here PostgreSQL walks an index; asking for more makes it read every pool
 
 
-async def find_supply(a: Act, f: Filters, sort_order: str, limit: int) -> tuple[list[dict[str, Any]], int]:
-    """FR-039 / FR-043: only listings with sellable quantity. The database applies every filter, so no match is lost (NFR-02)."""
+def open_supply() -> tuple[Any, Any, Any, list[Any]]:
+    """What may be offered now: (unpromised quantity, free stock, sellable quantity, conditions). Needs `supply_source`."""
     taken = SupplyPool.held + SupplyPool.committed + SupplyPool.consumed + SupplyPool.blocked
     open_ = SupplyPool.cap - taken
     stock = select(func.coalesce(func.sum(Lot.usable), 0)).where(Lot.pool_id == SupplyPool.id, Lot.state == "RELEASED").correlate(SupplyPool).scalar_subquery() - taken
     sellable = case((and_(Listing.mode == "READY", stock < open_), stock), else_=open_)
-    rules = [Listing.status == "PUBLISHED", Listing.expires_at > clock.now(), SupplyPool.frozen.is_(False), Organization.active.is_(True)]
+    return open_, stock, sellable, [Listing.status == "PUBLISHED", Listing.expires_at > clock.now(), SupplyPool.frozen.is_(False), Organization.active.is_(True)]
+
+
+def supply_source(*what: Any) -> Any:
+    return select(*what).select_from(Listing).join(SupplyPool, SupplyPool.id == Listing.pool_id).join(Organization, Organization.id == Listing.seller_id)
+
+
+def stage_rules(stage: str, stock: Any) -> list[Any]:
+    ready = select(Readiness.id).where(Readiness.forecast_id == SupplyPool.forecast_id, Readiness.confirmed_at.is_not(None), Readiness.withdrawn_at.is_(None)).correlate(SupplyPool).exists()
+    return [stock > 0] if stage == "AVAILABLE" else [stock <= 0, ready if stage == "READY" else ~ready]
+
+
+async def find_supply(a: Act, f: Filters, sort_order: str, limit: int) -> tuple[list[dict[str, Any]], int]:
+    """FR-039 / FR-043: only listings with sellable quantity. The database applies every filter, so no match is lost (NFR-02)."""
+    open_, stock, sellable, rules = open_supply()
     if f.quantity is None:
         rules += [open_ >= Listing.minimum, or_(Listing.mode != "READY", stock >= Listing.minimum)]
     else:  # covers the minimum too. Saying it twice makes PostgreSQL expect few matches and read every pool.
@@ -328,8 +342,7 @@ async def find_supply(a: Act, f: Filters, sort_order: str, limit: int) -> tuple[
             raise invalid("CURRENCY_REQUIRED", "Choose a currency for the price limit", "សូមជ្រើសរូបិយប័ណ្ណសម្រាប់តម្លៃអតិបរមា")
         rules.append(Listing.rate <= f.max_price)
     if f.stage:
-        ready = select(Readiness.id).where(Readiness.forecast_id == SupplyPool.forecast_id, Readiness.confirmed_at.is_not(None), Readiness.withdrawn_at.is_(None)).correlate(SupplyPool).exists()
-        rules += [stock > 0] if f.stage == "AVAILABLE" else [stock <= 0, ready if f.stage == "READY" else ~ready]
+        rules += stage_rules(f.stage, stock)
     if f.fulfillment:
         rules.append(cast(Listing.terms, String).like(f'%"{f.fulfillment}"%'))
 
@@ -338,17 +351,14 @@ async def find_supply(a: Act, f: Filters, sort_order: str, limit: int) -> tuple[
         out += [last >= f.harvest_from] if f.harvest_from else []
         return out + ([first <= f.harvest_to] if f.harvest_to else [])
 
-    def source(*what: Any) -> Any:
-        return select(*what).select_from(Listing).join(SupplyPool, SupplyPool.id == Listing.pool_id).join(Organization, Organization.id == Listing.seller_id)
-
     order = {"price": Listing.rate.asc(), "-price": Listing.rate.desc(), "newest": Listing.published_at.desc(), "-available": sellable.desc()}.get(sort_order, Listing.search_from.asc())
 
     async def ranked() -> list[uuid.UUID]:
-        stmt = source(Listing.id).where(*rules, *place_and_time(Listing.search_province, Listing.search_from, Listing.search_to))
+        stmt = supply_source(Listing.id).where(*rules, *place_and_time(Listing.search_province, Listing.search_from, Listing.search_to))
         return list((await a.db.execute(stmt.order_by(order, Listing.id).limit(SEARCH_MAX))).scalars().all())
 
     async def still_valid(ids: list[uuid.UUID]) -> dict[uuid.UUID, Listing]:
-        stmt = (source(Listing).join(Season, Season.id == SupplyPool.season_id).join(Farm, Farm.id == Season.farm_id).join(Forecast, Forecast.id == SupplyPool.forecast_id)
+        stmt = (supply_source(Listing).join(Season, Season.id == SupplyPool.season_id).join(Farm, Farm.id == Season.farm_id).join(Forecast, Forecast.id == SupplyPool.forecast_id)
                 .where(Listing.id.in_(ids), *rules, *place_and_time(Farm.province, Forecast.start_on, Forecast.end_on)))
         return {r.id: r for r in (await a.db.execute(stmt)).scalars().all()}
 

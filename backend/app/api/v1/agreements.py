@@ -20,6 +20,7 @@ from app.models.trade import Order, Reservation
 from app.schemas.common import ok
 from app.services import agreement_service as ags
 from app.services import capacity, finance_service, order_service
+from app.services.fx import current_rate, quote_of
 from app.services.common import assert_transition, get_system_settings
 from app.services.export_service import render_document_pdf
 from app.services.resource import Body, Edit, Money, Qty, Rate01, Reason, Resource, add_labels, jsonable, next_doc_no, patch, serialize, utc
@@ -104,6 +105,7 @@ async def create_agreement(body: AgreementNew, a: Act = allow("agreements", "cre
         "inspection_method": "Net weight and every listed criterion are checked at arrival by the named inspector.",
         "shortfall_remedy": "A shortfall is proposed as an amendment. The original quantity binds until both parties accept the change.",
         "cancellation": "Both parties confirm a cancellation. The unused deposit is refunded unless they agree otherwise.", **body.given(),
+        "exchange_rate": quote_of(await current_rate(a.db)),
     }
     g = Agreement(doc_no=await next_doc_no(a.db, "AGR"), status="DRAFT", order_id=o.id, deposit_rate=body.deposit_rate if body.deposit_rate is not None else Decimal(str(get_settings().DEPOSIT_RATE)),
                   currency=o.currency, created_by=a.cu.id)
@@ -137,7 +139,7 @@ async def edit_agreement(id: uuid.UUID, body: AgreementEdit, a: Act = allow("agr
     if body.deposit_rate is not None:
         g.deposit_rate = body.deposit_rate
     old = g.digest
-    await ags.refresh(a.db, g, o, {**ags.clauses_of(g.terms), **body.given()})
+    await ags.refresh(a.db, g, o, {**ags.clauses_of(g.terms), **body.given(), "exchange_rate": quote_of(await current_rate(a.db))})
     if g.status == "SUBMITTED" and g.digest != old:
         g.revision += 1
         await ags.notify(a, g, o, f"terms changed to revision {g.revision}", "Read and accept the new version.")
@@ -201,7 +203,7 @@ async def agreement_document(id: uuid.UUID, a: Act = allow("agreements", "view")
     pdf = render_document_pdf(
         title="FARM PURCHASE AGREEMENT", subtitle=f"{g.doc_no} · revision {g.revision} · {g.status}", org_name=s.org_name_en, org_info=s.address,
         meta_lines=[("Seller", f"{t['seller']['name_en']} / {t['seller']['name_km']}"), ("Buyer", f"{t['buyer']['name_en']} / {t['buyer']['name_km']}"), ("Order", t["order"]), ("Delivery place", t["location"]),
-                    ("Weight tolerance", f"{t['tolerance_pct']} %"), *[(f"Criterion: {c['name']}", c["limit"]) for c in t["criteria"]], ("Inspection", t["inspection_method"]), ("Shortfall", t["shortfall_remedy"]),
+                    ("Weight tolerance", f"{t['tolerance_pct']} %"), *[(f"Criterion: {c['name']}", c["limit"]) for c in t["criteria"]], *([("Exchange rate", f"1 USD = {fx['rate']} KHR, {fx['source']}")] if (fx := t.get("exchange_rate")) else []), ("Inspection", t["inspection_method"]), ("Shortfall", t["shortfall_remedy"]),
                     ("Cancellation", t["cancellation"]), *[(f"Accepted: {x.get('party_label', '')}", f"{x.get('actor_label', '')}, {when[x['id']]}, {x['method']}") for x in who]],
         headers=["Produce", "Grade", "Delivery window", "Quantity (kg)", f"Price ({g.currency}/kg)", f"Amount ({g.currency})"],
         rows=[[f"{x['crop_en']} {x['variety']} / {x['crop_km']}", x["grade"], f"{x['deliver_from']} to {x['deliver_to']}", x["quantity"], x["unit_price"], x["amount"]] for x in t["lines"]],

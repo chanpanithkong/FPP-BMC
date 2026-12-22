@@ -4,6 +4,9 @@ Extend with the SRS "Sample dataset" appendix (master data + a few transactions)
 the demo and the acceptance tests have realistic records. Every function must be safe
 to run on every start-up (check before insert).
 """
+from datetime import datetime, timezone
+from decimal import Decimal
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +15,7 @@ from app.core.security import hash_password
 from app.core import clock
 from app.core.config import get_settings
 from app.models.auth import Branch, Role, RolePermission, SystemSetting, User
+from app.models.oversight import ExchangeRate
 from app.services.identity import mask_phone
 
 # (username, password, role_code, full_name_en, full_name_km, email)
@@ -47,6 +51,12 @@ async def seed_initial_data(db: AsyncSession) -> None:
 
     if (await db.execute(select(SystemSetting).limit(1))).scalar_one_or_none() is None:
         db.add(SystemSetting())
+        await db.flush()
+
+    if (await db.execute(select(ExchangeRate.id).limit(1))).first() is None:
+        s = (await db.execute(select(SystemSetting).limit(1))).scalar_one_or_none()
+        db.add(ExchangeRate(base_currency="USD", quote_currency="KHR", rate=s.exchange_rate_khr if s else Decimal("4050"), source="Opening rate from settings", effective_at=datetime(2020, 1, 1, tzinfo=timezone.utc)))
+        await db.flush()
 
     branch = (await db.execute(select(Branch).limit(1))).scalar_one_or_none()
     if branch is None:

@@ -36,7 +36,7 @@ async def test_ac036_pause_blocks_holds_and_keeps_orders(client):
     assert (await t.buyer.get(f"/orders/{o['id']}"))["status"] == "CONFIRMED"
     await t.farmer.patch(f"/listings/{t.listing}", {"row_version": x["row_version"], "rate": "0.60"})
     assert (await t.buyer.get(f"/orders/{o['id']}"))["lines"][0]["unit_price"] == "0.5"
-    await t.farmer.patch(f"/listings/{t.listing}", {"row_version": x["row_version"], "rate": "0.70"}, (409, "STALE_VERSION"))
+    await t.farmer.patch(f"/listings/{t.listing}", {"row_version": x["row_version"], "rate": "0.70"}, (412, "VERSION_CHANGED"))
     await t.farmer.post(f"/listings/{t.listing}/publish")
 
 

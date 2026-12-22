@@ -778,13 +778,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 />
               )}
 
-              {/* Active FX Rate Pill */}
-              <Tooltip content={tr("Active USD to KHR Exchange Rate")} side="bottom">
-                <span className={cn(CONTROL, "hidden items-center gap-2 pr-3.5 pl-3 whitespace-nowrap xl:flex border-success/25 bg-success-soft text-success")}>
-                  <Coins className="size-3.5" />
-                  <span className="text-xs font-semibold tabular-nums">$1 = ៛{Math.round(exchangeRate).toLocaleString("en-US")}</span>
-                </span>
-              </Tooltip>
+              {/* Exchange rate in force; hidden when there is none */}
+              {exchangeRate !== null && (
+                <Tooltip content={tr("Active USD to KHR Exchange Rate")} side="bottom">
+                  <span className={cn(CONTROL, "hidden items-center gap-2 pr-3.5 pl-3 whitespace-nowrap xl:flex border-success/25 bg-success-soft text-success")}>
+                    <Coins className="size-3.5" />
+                    <span className="text-xs font-semibold tabular-nums">$1 = ៛{Math.round(exchangeRate).toLocaleString("en-US")}</span>
+                  </span>
+                </Tooltip>
+              )}
 
               {/* Country Flag Language Dropdown (EN / KM / ZH) */}
               <LanguageSwitcher lang={lang} onChange={setLang} className="hidden sm:block" />

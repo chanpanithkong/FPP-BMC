@@ -9,6 +9,9 @@ import { Cell, isNumeric } from "@/components/cell";
 import { ResourceForm } from "@/components/resource-form";
 import { apiFetch, apiFetchPage, downloadFile } from "@/lib/api";
 import { fmtDateTime, humanize } from "@/lib/format";
+import { FieldDrafts } from "@/components/field-drafts";
+import { addDraft, isOffline, savedOptions } from "@/lib/offline";
+import type { Create } from "@/lib/resource-kit";
 import { flatten, RESOURCES, type Action, type Ctx, type Row } from "@/lib/resources";
 import { Button, Card, cn, Input, Modal, PageHeader, PaginationBar, Select, Th } from "@/components/ui";
 
@@ -121,6 +124,8 @@ export function ResourcePage({ configKey }: { configKey: string }) {
   const [secret, setSecret] = useState("");
   const [text, setText] = useState(params.get("q") ?? "");
 
+  const owner = `${ctx.userId}_${ctx.orgId}`;
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
   const openId = params.get("open");
   const creating = params.get("create") === "1";
   const sort = params.get("sort") ?? "";
@@ -137,10 +142,11 @@ export function ResourcePage({ configKey }: { configKey: string }) {
         else q.delete(k);
       }
       const url = q.size ? `${pathname}?${q}` : pathname;
-      if (push) router.push(url, { scroll: false });
-      else router.replace(url, { scroll: false });
+      // The page itself does not change, so no request is needed and this works without a connection too.
+      if (push) window.history.pushState(null, "", url);
+      else window.history.replaceState(null, "", url);
     },
-    [pathname, query, router]
+    [pathname, query]
   );
 
   const listQuery = useMemo(() => {
@@ -179,7 +185,13 @@ export function ResourcePage({ configKey }: { configKey: string }) {
   }, [text, params, go]);
 
   const create = cfg.create && can(cfg.module, cfg.create.perm ?? "create") && (!cfg.create.when || cfg.create.when(ctx)) ? cfg.create : null;
-  const closeCreate = () => router.replace(pathname, { scroll: false });
+  const closeCreate = () => window.history.replaceState(null, "", pathname);
+
+  const createRow = async (c: Create, body: Row | FormData, key: string) => {
+    const res = await apiFetch<Row | Row[]>(c.path ?? cfg.api, { method: "POST", headers: { "Idempotency-Key": key }, body: body instanceof FormData ? body : JSON.stringify(body) });
+    setVersion((v) => v + 1);
+    window.history.replaceState(null, "", !Array.isArray(res) && res?.id ? `${pathname}?open=${res.id}` : pathname);
+  };
 
   const run = async (a: Action, r: Row, body: Row, key: string) => {
     const path = typeof a.path === "function" ? a.path(r) : a.path.replace("{id}", r.id);
@@ -218,6 +230,7 @@ export function ResourcePage({ configKey }: { configKey: string }) {
           </>
         }
       />
+      {create?.offline && ctx.orgId && <FieldDrafts owner={owner} userId={ctx.userId} onSent={reload} />}
       <Card className="p-4">
         {(cfg.search || cfg.filters || linked.length > 0) && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -286,9 +299,15 @@ export function ResourcePage({ configKey }: { configKey: string }) {
           ctx={ctx}
           onClose={closeCreate}
           send={async (body, key) => {
-            const res = await apiFetch<Row | Row[]>(create.path ?? cfg.api, { method: "POST", headers: { "Idempotency-Key": key }, body: body instanceof FormData ? body : JSON.stringify(body) });
-            setVersion((v) => v + 1);
-            router.replace(!Array.isArray(res) && res?.id ? `${pathname}?open=${res.id}` : pathname, { scroll: false });
+            try {
+              await createRow(create, body, key);
+            } catch (e) {
+              // Field work continues without a connection: the entry waits on this device under the same key.
+              if (!create.offline || !isOffline(e) || body instanceof FormData) throw e;
+              const season = savedOptions<{ value: string; label: string }>(owner, "/seasons").find((o) => o.value === body.season_id);
+              addDraft(owner, key, body, season?.label ?? "");
+              closeCreate();
+            }
           }}
         />
       )}

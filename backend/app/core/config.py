@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # NFR-06 / NFR-13: alerts leave the queue within 30 s and expired holds are released within 60 s.
     HOUSEKEEPING_INTERVAL_SECONDS: int = 30
 
+    # Second lock in PostgreSQL behind the organization checks (SRS 12.3). Needs a database user that may create the role kf_trader.
+    ROW_SECURITY: bool = True
+
     # Trading policy (SRS Appendix J)
     MARKET_CODE: str = "BM01"
     HOLD_MINUTES: int = 15

@@ -145,11 +145,13 @@ Update this file as each requirement is implemented. `O` (optional) requirements
 
 ## Conventions that apply to every module
 
-- A stale `row_version` answers 409 `STALE_VERSION` (the SRS also mentions 412).
+- A stale `row_version` answers 412 `VERSION_CHANGED`. An ended session answers 401 `SESSION_EXPIRED` (section 18).
 - Actions such as register, open, record, run, generate and upload are `POST /<resource>/<verb>`.
 - Records that the SRS lists with a PATCH but also calls immutable (scores, counteroffers, order lines) answer 409.
 - Own drafts of reviews, appeals, channels and chat links are edited with the create permission.
-- One marketplace per installation: no `tenant_id` and no database row-level security. Organization checks are in the API and tested.
+- One marketplace per installation, so there is no `tenant_id`. Organization checks are in the API. On PostgreSQL the requests of traders also run as role `kf_trader` with row-level security (12.3).
+- The exchange rate has a source, a direction, a start and an optional end (LOC-06). When none is valid, riel amounts are hidden. Orders and agreements freeze the rate; accepting an agreement with an expired quote answers 409 `QUOTE_EXPIRED`.
+- Khmer is the language until the person chooses another one. A user's saved language still wins after sign-in.
 
 ## Deferred
 
@@ -159,7 +161,26 @@ Update this file as each requirement is implemented. `O` (optional) requirements
 | SMS delivery of one-time codes | Needs an SMS gateway. |
 | Telegram inline commands | The Mini App and chat links cover the same steps. |
 | Package units (sack, crate) for quantities | Refused: their weight is not fixed. Kilograms and tonnes are accepted and the typed value is kept (LOC-05, `tests/test_srs_units.py`). |
-| Row-level security per tenant | One network per installation. |
+| Map tiles on the public site | The supply map is drawn by the app, one circle per province, so it needs no map provider and no farm position. |
+| Google Maps in the pin picker | Built, but never tried with a real key. Set `NEXT_PUBLIC_GOOGLE_MAPS_KEY` and rebuild. Without a key: current position of the phone, or typed numbers and a landmark. |
+| Photos in offline field updates | A photo needs a connection. Add it with a correction later. |
+| Offline work in the phone app | The phone app has no field updates. Use the console in the phone's browser. |
+
+## Controls added on 22 December 2026
+
+| SRS | What it does | Code | Test |
+|---|---|---|---|
+| 12.3 row-level security | A trader's database session sees only its own agreements, payment requests, payments, invoices, refunds, verifications and exact locations, and cannot change ledgers | `app/models/row_security.py`, switch `ROW_SECURITY` | `test_srs_controls.py` (PostgreSQL only) |
+| 10.3.1 nightly reconciliation | Lots, lot places, supply pools, advances, balances and refunds are compared once a day. Each difference is kept once until someone explains it | `app/services/reconcile.py`, screen `/gov/reconciliations` | `test_srs_controls.py` |
+| 10.4 retries | A deadlock or serialization failure is tried three times with the same key, then 503 `TRY_AGAIN` | `app/core/idempotency.py` | `test_srs_controls.py` |
+| LOC-06 exchange rate | See Conventions | `app/services/fx.py`, `/settings/exchange-rates` | `test_srs_controls.py` |
+| NFR-34 | Administrators hear about a chat message that failed for good, once a day per chat | `app/services/alerts.py` | `test_srs_controls.py` |
+| Appendix L import | CSV files, trial run by default, quarantine file, signed control totals, safe to repeat | `app/tools/import_data.py` | `test_srs_controls.py` |
+| 12.4 offline | Field updates wait on the device and are sent once. If the season changed meanwhile, the person decides. The public catalogue shows a saved copy with its time | `frontend-admin/src/lib/offline.ts`, `public/sw.js`, `frontend-web/src/lib/api.ts` | tried in a browser |
+| NFR-03, SEC-19 map | One circle per province at its published centre | `/public/map`, `app/services/geo.py` | `test_srs_controls.py` |
+| SEC-26 backups | Database and uploaded files, encrypted and signed. The restore script refuses changed files and non-empty targets | `backup/` | tried with Docker |
+
+Without a connection, the console opens only on `https` or `localhost`, because browsers allow stored pages only there. On plain `http` an update is saved only while the page is already open.
 
 ## Non-functional and security criteria (AC-NFR-01 to 41, AC-SEC-01 to 28)
 
@@ -183,10 +204,12 @@ These 69 criteria name their own checks (load test, pilot, device matrix, restor
 - At double load every processor core was in use. NFR-09 is meant to be verified by adding API replicas; that was not tried.
 - Before tuning, the same 700 sessions gave 32% errors. Search now keeps province and harvest window on the listing (`app/models/search_copy.py`), document numbers come from PostgreSQL sequences, and market-wide order and large totals are reused for up to 15 seconds (`MARKET_CACHE_SECONDS`). A search stops counting at 200 matches.
 
-A database backup was also restored into a second database with the same row counts. Uploaded files were not part of that check.
+These figures were measured before row-level security was added. Repeat them on the real server.
+
+An encrypted backup of the database and the uploaded files was restored on 22 December 2026 (see README).
 
 | Covered by automated tests | Still to be proven before go-live |
 |---|---|
-| Organization isolation, bilateral access, mandates, driver access, independent review, sessions, operation keys, payment matching and replay, refunds under approval, upload checks, photo metadata, export expiry, audit immutability (SEC-01 to 05, 09, 11, 12, 14 to 16, 18 to 22, 27, 28) | Full-length load test and double load (NFR-01 to 09), uptime (NFR-10), restore and rollback drills (NFR-35 to 37, 39), device and accessibility matrix (NFR-18 to 25), native Khmer review (NFR-26), penetration test, HTTPS and encrypted backups (SEC-24 to 26) |
+| Organization isolation, bilateral access, mandates, driver access, independent review, sessions, operation keys, payment matching and replay, refunds under approval, upload checks, photo metadata, export expiry, audit immutability (SEC-01 to 05, 09, 11, 12, 14 to 16, 18 to 22, 27, 28) | Full-length load test and double load (NFR-01 to 09), uptime (NFR-10), restore and rollback drills (NFR-35 to 37, 39), device and accessibility matrix (NFR-18 to 25), native Khmer review (NFR-26), penetration test and HTTPS (SEC-24, 25) |
 
 `REQUIRE_STAFF_MFA=true` is needed for SEC-08. It is off by default so that the demo accounts work.

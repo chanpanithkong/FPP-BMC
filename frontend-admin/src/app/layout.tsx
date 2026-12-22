@@ -38,7 +38,7 @@ const themeScript = `try{var t=localStorage.getItem("app.theme");if(t)document.d
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
-      lang="en"
+      lang="km"
       className={`${geistSans.variable} ${geistMono.variable} ${khmer.variable} antialiased`}
       suppressHydrationWarning
     >

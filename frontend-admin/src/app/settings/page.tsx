@@ -6,6 +6,7 @@ import { Building2, Coins, Database, Download, HardDrive, Save, ScrollText, Shie
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
 import { Badge, Button, Card, cn, Input, PageHeader, Select, StatCard } from "@/components/ui";
+import { ExchangeRates } from "@/components/settings/exchange-rates";
 import { RbacMatrixPanel } from "@/components/settings/rbac-matrix-panel";
 
 interface Settings {
@@ -16,7 +17,7 @@ interface Settings {
   email: string;
   vat_tin?: string;
   default_lang: "en" | "km" | "zh";
-  exchange_rate_khr: number;
+  exchange_rate_khr: number | null;
   vat_rate_pct: number;
   khr_rounding_step: number;
   number_prefixes: Record<string, string>;
@@ -36,7 +37,7 @@ interface SystemHealth {
 type Tab = "profile" | "rbac" | "system" | "audit";
 
 export default function SettingsPage() {
-  const { tr, can, setExchangeRate } = useAuth();
+  const { tr, can, user, setExchangeRate } = useAuth();
   const [tab, setTab] = useState<Tab>("profile");
   const [s, setS] = useState<Settings | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
@@ -65,10 +66,8 @@ export default function SettingsPage() {
   const save = async () => {
     setMsg("");
     try {
-      const { number_prefixes, ...rest } = s;
-      const res = await apiFetch<Settings>("/settings", { method: "PATCH", body: JSON.stringify({ ...rest, number_prefixes }) });
-      setS(res);
-      setExchangeRate(res.exchange_rate_khr);
+      const { org_name_en, org_name_km, address, phone, email, vat_tin, default_lang, vat_rate_pct, khr_rounding_step, number_prefixes } = s;
+      setS(await apiFetch<Settings>("/settings", { method: "PATCH", body: JSON.stringify({ org_name_en, org_name_km, address, phone, email, vat_tin, default_lang, vat_rate_pct, khr_rounding_step, number_prefixes }) }));
       setMsg(tr("Settings saved"));
     } catch (e: unknown) {
       setMsg(e instanceof Error ? e.message : tr("Save failed"));
@@ -110,7 +109,7 @@ export default function SettingsPage() {
 
       {/* Top KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label={tr("Active FX Rate")} value={`៛${Math.round(s.exchange_rate_khr).toLocaleString("en-US")}`} icon={<Coins className="size-4" />} />
+        <StatCard label={tr("Active FX Rate")} value={s.exchange_rate_khr ? `៛${Math.round(s.exchange_rate_khr).toLocaleString("en-US")}` : "—"} icon={<Coins className="size-4" />} />
         <StatCard label={tr("Registered Users")} value={String(health?.counts?.users ?? "—")} icon={<Users className="size-4" />} />
         <StatCard label={tr("Published Listings")} value={String(health?.counts?.listings ?? "—")} icon={<Building2 className="size-4" />} />
         <StatCard label={tr("Backup Archives")} value={String(health?.backup?.files ?? 0)} icon={<HardDrive className="size-4" />} />
@@ -166,11 +165,17 @@ export default function SettingsPage() {
                   <option value="zh">{tr("Chinese")}</option>
                 </Select>
               </label>
-              {field("exchange_rate_khr", "Exchange Rate (KHR per USD)", "number")}
               {field("vat_rate_pct", "VAT Rate (%)", "number")}
               {field("khr_rounding_step", "KHR Rounding Step", "number")}
             </div>
           </Card>
+          <ExchangeRates
+            editable={editable || user?.role_code === "FINANCE_OFFICER"}
+            onChange={() => void apiFetch<Settings>("/settings/public").then((r) => {
+              setExchangeRate(r.exchange_rate_khr);
+              setS((old) => old && { ...old, exchange_rate_khr: r.exchange_rate_khr });
+            })}
+          />
           <Card className="p-5">
             <h2 className="mb-3 text-sm font-semibold">{tr("Document Number Prefixes")}</h2>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

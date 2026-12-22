@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.act import Act
 from app.core.exceptions import conflict
+from app.models import row_security
 from app.models.contract import Agreement
 from app.models.finance import INTENT_TRANSITIONS, INVOICE_TRANSITIONS, Intent, Invoice, Payment, Refund
 from app.models.fulfilment import Cargo, Decision, Inspection, Shipment
@@ -114,7 +115,8 @@ async def fill_invoice(db: AsyncSession, v: Invoice, order: Order, freight: Opti
 
 # ---------------------------------------------------------------- receipts
 async def transfer_of(db: AsyncSession, provider: str, receiver: str, ref: str) -> Optional[Payment]:
-    return (await db.execute(select(Payment).where(Payment.provider == provider, Payment.receiver_ref == receiver, Payment.transfer_ref == ref))).scalar_one_or_none()
+    async with row_security.unrestricted(db):  # one bank transfer pays one order in the whole market (FR-107)
+        return (await db.execute(select(Payment).where(Payment.provider == provider, Payment.receiver_ref == receiver, Payment.transfer_ref == ref))).scalar_one_or_none()
 
 
 async def confirm_payment(a: Act, p: Payment, statement_ref: str, verifier: Optional[uuid.UUID]) -> str:

@@ -5,6 +5,8 @@ import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { ApiError, apiFetch, apiFetchPage, newOperationKey } from "@/lib/api";
 import { toLocalInput } from "@/lib/format";
+import { isOffline, saveOptions, savedOptions } from "@/lib/offline";
+import { MapPicker } from "@/components/map-picker";
 import type { Ctx, Field, Ref, Row } from "@/lib/resources";
 import { Button, Input, Modal, Select } from "@/components/ui";
 
@@ -13,13 +15,18 @@ type Opt = { value: string; label: string };
 
 function useRefOptions(ref: Ref | undefined, ctx: Ctx): Opt[] | null {
   const [rows, setRows] = useState<Opt[] | null>(null);
+  const owner = `${ctx.userId}_${ctx.orgId}`;
   useEffect(() => {
     if (!ref) return;
     let live = true;
     const q = new URLSearchParams({ page_size: "100", ...(ref.params ?? {}) });
     apiFetchPage<Row>(`${ref.path}?${q}`)
-      .then((d) => live && setRows(d.data.filter((r) => !ref.keep || ref.keep(r, ctx)).map((r) => ({ value: String(r[ref.value ?? "id"]), label: ref.label(r) }))))
-      .catch(() => live && setRows([]));
+      .then((d) => {
+        const options = d.data.filter((r) => !ref.keep || ref.keep(r, ctx)).map((r) => ({ value: String(r[ref.value ?? "id"]), label: ref.label(r) }));
+        if (ref.offline) saveOptions(owner, ref.path, options);
+        if (live) setRows(options);
+      })
+      .catch((e) => live && setRows(ref.offline && isOffline(e) ? savedOptions<Opt>(owner, ref.path) : []));
     return () => {
       live = false;
     };
@@ -29,7 +36,7 @@ function useRefOptions(ref: Ref | undefined, ctx: Ctx): Opt[] | null {
   return rows;
 }
 
-function FieldInput({ f, value, onChange, ctx }: { f: Field; value: Values[string]; onChange: (v: Values[string]) => void; ctx: Ctx }) {
+function FieldInput({ f, value, onChange, ctx, all, setMany }: { f: Field; value: Values[string]; onChange: (v: Values[string]) => void; ctx: Ctx; all: Values; setMany: (v: Values) => void }) {
   const { tr } = useAuth();
   const loaded = useRefOptions(f.ref, ctx);
   const [busy, setBusy] = useState(false);
@@ -83,6 +90,8 @@ function FieldInput({ f, value, onChange, ctx }: { f: Field; value: Values[strin
           className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none"
         />
       );
+    case "pin":
+      return <MapPicker lat={String(all.latitude ?? "")} lng={String(all.longitude ?? "")} onPick={(latitude, longitude) => setMany({ latitude, longitude })} />;
     case "file":
       return <input id={id} type="file" accept="image/png,image/jpeg" required={f.required} onChange={(e) => onChange(e.target.files?.[0] ?? null)} className="text-sm" />;
     case "evidence":
@@ -147,6 +156,7 @@ function initialValue(f: Field, row: Row | undefined, preset: Record<string, str
 function toBody(fields: Field[], v: Values, clearEmpty: boolean): Row {
   const out: Row = {};
   for (const f of fields) {
+    if (f.type === "pin") continue; // it only fills other fields
     let x: unknown = v[f.name];
     if (f.type === "grades" && typeof x === "string") {
       x = Object.fromEntries(x.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => [l.split(":")[0].trim(), l.includes(":") ? l.slice(l.indexOf(":") + 1).trim() : l]));
@@ -241,7 +251,7 @@ export function ResourceForm({
               {tr(f.label)}
               {f.required && <span className="text-danger"> *</span>}
             </label>
-            <FieldInput f={f} ctx={ctx} value={values[f.name]} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} />
+            <FieldInput f={f} ctx={ctx} value={values[f.name]} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} all={values} setMany={(v) => setValues((s) => ({ ...s, ...v }))} />
             {f.hint && <p className="text-xs text-muted-foreground khmer-safe">{tr(f.hint)}</p>}
           </div>
         ))}

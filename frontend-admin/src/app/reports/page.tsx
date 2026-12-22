@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { BookOpen, CheckCircle2, Download, FileSpreadsheet, FileText, Play, Search } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
-import { fmtDateTime } from "@/lib/format";
+import { apiFetch, downloadFile } from "@/lib/api";
+import { fmtDateTime, fmtMoney } from "@/lib/format";
 import { Badge, Button, Card, cn, Input, PageHeader } from "@/components/ui";
 
 interface CatalogueItem {
@@ -25,9 +25,8 @@ interface SavedReport {
 }
 
 interface JournalData {
-  entries: { ref: string; date: string; description: string; account: string; debit: number; credit: number; currency: string }[];
-  total_debit: number;
-  total_credit: number;
+  entries: { ref: string; date: string; description: string; order: string; account: string; account_name: string; debit: string | null; credit: string | null; currency: string }[];
+  totals: { currency: string; debit: string; credit: string; balanced: boolean }[];
   balanced: boolean;
   entry_count: number;
 }
@@ -224,9 +223,10 @@ export default function ReportsPage() {
               )}
             </div>
             {journal && (
-              <div className="flex items-center gap-4 text-xs tabular-nums">
-                <span>{tr("Total Debit")}: <b className="text-foreground">{formatUSD(journal.total_debit)}</b></span>
-                <span>{tr("Total Credit")}: <b className="text-foreground">{formatUSD(journal.total_credit)}</b></span>
+              <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                {journal.totals.map((t) => (
+                  <span key={t.currency}>{t.currency} · {tr("Total Debit")}: <b className="text-foreground">{fmtMoney(t.debit, t.currency)}</b> · {tr("Total Credit")}: <b className="text-foreground">{fmtMoney(t.credit, t.currency)}</b></span>
+                ))}
               </div>
             )}
           </div>
@@ -247,10 +247,10 @@ export default function ReportsPage() {
                   <tr key={idx} className="hover:bg-accent/25">
                     <td className="px-4 py-2 font-mono">{e.ref}</td>
                     <td className="px-4 py-2 tabular-nums text-muted-foreground">{fmtDateTime(e.date, lang)}</td>
-                    <td className="px-4 py-2 font-medium">{e.account}</td>
+                    <td className="px-4 py-2 font-medium">{e.account} · {tr(e.account_name)}</td>
                     <td className="px-4 py-2 text-muted-foreground">{e.description}</td>
-                    <td className="px-4 py-2 text-right font-mono tabular-nums">{e.debit > 0 ? formatUSD(e.debit) : "—"}</td>
-                    <td className="px-4 py-2 text-right font-mono tabular-nums">{e.credit > 0 ? formatUSD(e.credit) : "—"}</td>
+                    <td className="px-4 py-2 text-right font-mono tabular-nums">{e.debit ? fmtMoney(e.debit, e.currency) : "—"}</td>
+                    <td className="px-4 py-2 text-right font-mono tabular-nums">{e.credit ? fmtMoney(e.credit, e.currency) : "—"}</td>
                   </tr>
                 ))}
                 {(journal?.entries ?? []).length === 0 && (

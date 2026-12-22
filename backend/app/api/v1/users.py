@@ -28,7 +28,7 @@ class UserCreateRequest(BaseModel):
     phone: str = Field(..., pattern=r"^(\+855|0)[1-9][0-9]{7,8}$")
     role_id: uuid.UUID
     branch_id: Optional[uuid.UUID] = None
-    preferred_lang: str = Field(default="en", pattern="^(en|km|zh)$")
+    preferred_lang: str = Field(default="km", pattern="^(en|km|zh)$")
     department: Optional[str] = None
     job_title: Optional[str] = None
     hourly_cost_usd: Decimal = Field(default=Decimal("0.00"), ge=0)

@@ -10,18 +10,21 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
+from app.core.act import Act, allow
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.models.access import Organization
 from app.models.auth import AuditLog, BackgroundJobRun, DocumentSequence, User
 from app.models.farming import Crop, Farm, Season
-from app.models.finance import Invoice, Payment, Refund
+from app.models.finance import Invoice, Payment
 from app.models.harvest import Forecast, Lot
 from app.models.market import Listing
 from app.models.trade import Order
 from app.schemas.common import ok
 from app.services.common import get_system_settings, record_audit_log
+from app.services.fx import current_rate
+from app.services.reports import CATALOGUE, Run
 from app.services.resource import jsonable
 
 router = APIRouter(tags=["System & Accounting"])
@@ -45,13 +48,14 @@ def _check_pg_backup(backup_dir: str) -> dict[str, Any]:
     p = Path(backup_dir)
     if not p.exists():
         return {"status": "UNAVAILABLE", "files": 0, "latest_file": None, "latest_at": None, "latest_size_bytes": 0}
-    dumps = sorted(p.glob("*.dump.gz"), key=lambda f: f.stat().st_mtime, reverse=True)
+    dumps = sorted((f for pattern in ("*.db.enc", "*.dump.gz") for f in p.glob(pattern)), key=lambda f: f.stat().st_mtime, reverse=True)
     if not dumps:
         return {"status": "PENDING", "files": 0, "latest_file": None, "latest_at": None, "latest_size_bytes": 0}
     latest = dumps[0]
     st = latest.stat()
+    fresh = datetime.now(timezone.utc).timestamp() - st.st_mtime < 26 * 3600
     return {
-        "status": "HEALTHY",
+        "status": "HEALTHY" if fresh and latest.suffix == ".enc" else "DEGRADED",  # late, or an old backup without encryption
         "files": len(dumps),
         "latest_file": latest.name,
         "latest_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
@@ -150,7 +154,7 @@ async def export_system_backup(
             "address": sys_cfg.address,
             "phone": sys_cfg.phone,
             "email": sys_cfg.email,
-            "exchange_rate_khr": float(sys_cfg.exchange_rate_khr),
+            "exchange_rate_khr": float(fx.rate) if (fx := await current_rate(db)) else None,
             "vat_rate_pct": float(sys_cfg.vat_rate_pct),
             "number_prefixes": sys_cfg.number_prefixes or {},
         },
@@ -177,99 +181,25 @@ async def export_system_backup(
     )
 
 
+JOURNAL_ROWS = 300  # shown on the page; the totals always cover every posting
+
+
 @router.get("/reports/journal")
-async def double_entry_journal(
-    current_user: CurrentUser = Depends(require_permission("governance", "view")),
-    db: AsyncSession = Depends(get_db),
-):
-    """Double-entry accounting journal derived from confirmed payments, issued invoices, and paid refunds,
-    with live Trial Balance equality check (Total Debit == Total Credit).
+async def double_entry_journal(a: Act = allow("settlement", "view")):
+    """The Appendix F journal (same postings as report JOURNAL) with one trial balance per currency.
+
+    Finance and audit see every organization. A trader sees only the orders of the selected organization (FR-131, SEC-01).
     """
-    entries: list[dict[str, Any]] = []
-    total_debit = Decimal("0.00")
-    total_credit = Decimal("0.00")
-
-    def add_pair(ref: str, date_val: Any, desc: str, debit_acct: str, credit_acct: str, amount: Decimal, currency: str) -> None:
-        nonlocal total_debit, total_credit
-        amt = amount.quantize(Decimal("0.01"))
-        if amt <= 0:
-            return
-        total_debit += amt
-        total_credit += amt
-        entries.append(
-            {
-                "ref": ref,
-                "date": jsonable(date_val),
-                "description": desc,
-                "account": debit_acct,
-                "debit": float(amt),
-                "credit": 0.0,
-                "currency": currency,
-            }
-        )
-        entries.append(
-            {
-                "ref": ref,
-                "date": jsonable(date_val),
-                "description": desc,
-                "account": credit_acct,
-                "debit": 0.0,
-                "credit": float(amt),
-                "currency": currency,
-            }
-        )
-
-    invoices = (
-        await db.execute(select(Invoice).where(Invoice.status.in_(("ISSUED", "ADJUSTED", "SETTLED"))).order_by(Invoice.created_at.desc()).limit(100))
-    ).scalars().all()
-    for inv in invoices:
-        gross = Decimal(str(inv.merchandise)) + Decimal(str(inv.freight)) + Decimal(str(inv.tax))
-        add_pair(
-            inv.doc_no,
-            inv.issued_at or inv.created_at,
-            f"Invoice {inv.doc_no} ({inv.status})",
-            "1100 Accounts Receivable",
-            "4000 Produce Sales & Freight Revenue",
-            gross,
-            inv.currency,
-        )
-
-    payments = (
-        await db.execute(select(Payment).where(Payment.confirmed_at.is_not(None)).order_by(Payment.confirmed_at.desc()).limit(100))
-    ).scalars().all()
-    for p in payments:
-        credit_acct = "2100 Buyer Advance Deposits" if p.purpose == "DEPOSIT" else "1100 Accounts Receivable"
-        debit_acct = "1010 Cash on Hand" if p.method == "CASH" else "1020 Bank / KHQR Clearing"
-        add_pair(
-            p.transfer_ref,
-            p.confirmed_at or p.received_at,
-            f"{p.purpose.title()} receipt ({p.method})",
-            debit_acct,
-            credit_acct,
-            Decimal(str(p.amount)),
-            p.currency,
-        )
-
-    refunds = (
-        await db.execute(select(Refund).where(Refund.status == "PAID").order_by(Refund.paid_at.desc()).limit(100))
-    ).scalars().all()
-    for rf in refunds:
-        add_pair(
-            rf.doc_no,
-            rf.paid_at or rf.created_at,
-            f"Refund {rf.doc_no}",
-            "2100 Buyer Advance Deposits",
-            "1020 Bank / KHQR Clearing",
-            Decimal(str(rf.amount)),
-            rf.currency,
-        )
-
-    return ok(
-        {
-            "entries": entries,
-            "total_debit": float(total_debit),
-            "total_credit": float(total_credit),
-            "balanced": total_debit == total_credit,
-            "entry_count": len(entries),
-        }
-    )
+    rows = [] if not a.is_staff and a.org_id is None else await CATALOGUE["JOURNAL"].build(Run(a.db, None, clock.now(), None if a.is_staff else a.org_id))
+    totals: dict[str, dict[str, Decimal]] = {}
+    for r in rows:
+        t = totals.setdefault(r["currency"], {"debit": Decimal(0), "credit": Decimal(0)})
+        t["debit"] += r["debit"] or 0
+        t["credit"] += r["credit"] or 0
+    out = [{"currency": c, **jsonable(t), "balanced": t["debit"] == t["credit"]} for c, t in sorted(totals.items())]
+    entries = [
+        {"ref": r["document"], "order": r["order"], "date": jsonable(r["at_time"]), "description": r["event"], "account": r["account"], "account_name": r["name"],
+         "debit": jsonable(r["debit"]), "credit": jsonable(r["credit"]), "currency": r["currency"]}
+        for r in reversed(rows[-JOURNAL_ROWS:])
+    ]
+    return ok({"entries": entries, "totals": out, "balanced": all(t["balanced"] for t in out), "entry_count": len(rows)})

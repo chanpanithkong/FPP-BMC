@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException, forbidden, unauthorized
 from app.core.rbac import MEMBERSHIP_ROLES, STAFF_ROLES
 from app.core.security import decode_token
+from app.models import row_security
 from app.models.access import Membership, Organization
 from app.models.auth import Role, User
 
@@ -81,20 +82,20 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> CurrentUser:
     if credentials is None or not credentials.credentials:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Missing Bearer access token")
+        raise unauthorized("SESSION_EXPIRED", "Missing Bearer access token")
 
     try:
         payload = decode_token(credentials.credentials)
     except Exception:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid or expired access token")
+        raise unauthorized("SESSION_EXPIRED", "Invalid or expired access token")
 
     if payload.get("type") != "access" or not payload.get("sub"):
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid token type")
+        raise unauthorized("SESSION_EXPIRED", "Invalid token type")
 
     try:
         user_id = uuid.UUID(payload["sub"])
     except ValueError:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Malformed subject claim")
+        raise unauthorized("SESSION_EXPIRED", "Malformed subject claim")
 
     stmt = (
         select(User)
@@ -104,7 +105,7 @@ async def get_current_user(
     res = await db.execute(stmt)
     user = res.scalar_one_or_none()
     if not user or not user.is_active:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "User account inactive or missing")
+        raise unauthorized("SESSION_EXPIRED", "User account inactive or missing")
 
     if get_settings().REQUIRE_STAFF_MFA and user.role.code in MFA_ROLES and not user.mfa_enabled and "/auth/" not in request.url.path:
         raise AppException(403, "MFA_SETUP_REQUIRED", "Connect an authenticator app on your account page first", "សូមភ្ជាប់កម្មវិធីផ្ទៀងផ្ទាត់នៅទំព័រគណនីរបស់អ្នកជាមុនសិន")
@@ -127,7 +128,10 @@ async def get_current_user(
             found = (await db.execute(select(Role).options(selectinload(Role.permissions)).where(Role.code == membership.role_code))).scalar_one_or_none()
             role = found or role
 
-    return CurrentUser(user=user, role_code=role.code, permissions=role_permissions(role), org=org)
+    cu = CurrentUser(user=user, role_code=role.code, permissions=role_permissions(role), org=org)
+    if not cu.is_staff:
+        await row_security.restrict(db, cu.org_id, user.id)
+    return cu
 
 
 def require_permission(module: str, action: str) -> Callable[..., CurrentUser]:

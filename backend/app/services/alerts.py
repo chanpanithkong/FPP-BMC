@@ -106,6 +106,14 @@ async def dispatch_due(db: AsyncSession, limit: int = 500) -> int:
     return len(rows)
 
 
+async def _tell_operations(db: AsyncSession, d: Delivery, n: Notification) -> None:
+    """NFR-34: a chat copy that used up its attempts. Once a day per chat, and never about such a notice itself."""
+    if n.event_type != "DELIVERY_FAILED":
+        who = [*await role_users(db, "PLATFORM_ADMINISTRATOR"), *await role_users(db, "SUPER_ADMIN")]
+        await queue(db, who, kind="DELIVERY_FAILED", title="A chat message could not be delivered", message=f"{d.channel}, {d.attempts} attempts: {d.error or '-'}. The alert is in the user's inbox.",
+                    href=f"/alt/deliveries?open={d.id}", entity=d, key=f"delivery-failed:{d.subscription_id}:{clock.today()}")
+
+
 async def attempt(db: AsyncSession, d: Delivery) -> str:
     """One durable attempt. The caller holds the row; the attempt is committed before the message leaves, so a crash cannot loop."""
     n = (await db.execute(select(Notification).where(Notification.id == d.notification_id))).scalar_one()
@@ -127,6 +135,7 @@ async def attempt(db: AsyncSession, d: Delivery) -> str:
         n.subscription_id = s.id
     elif r.permanent or d.attempts >= MAX_ATTEMPTS:
         d.outcome, d.next_at, d.error = "FAILED", None, r.error
+        await _tell_operations(db, d, n)
     else:
         d.error = r.error
     await db.commit()

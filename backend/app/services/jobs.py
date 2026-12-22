@@ -3,6 +3,7 @@
 Deadlines never depend on this worker: commands evaluate expiry themselves. It only writes the result down.
 """
 from datetime import datetime, timezone
+from decimal import Decimal
 import logging
 from typing import Any, Awaitable, Callable
 
@@ -20,7 +21,7 @@ from app.models.harvest import Forecast, Readiness, SupplyPool
 from app.models.market import Listing
 from app.models.search_copy import refresh as refresh_search_copy
 from app.models.trade import Auction, Counter, Offer, Order, Reservation
-from app.services import alerts, capacity
+from app.services import alerts, capacity, reconcile
 from app.services.common import record_audit_log
 
 logger = logging.getLogger("app.worker")
@@ -149,12 +150,22 @@ async def reconcile_pools(db: AsyncSession) -> str:
         diff = await capacity.reconcile(db, pid)
         if diff:
             bad.append(diff)
+            await reconcile.record(db, "POOL", pid, diff["pool"], "kg", *(sum(Decimal(diff[k].split(" / ")[i]) for k in ("held", "committed")) for i in (1, 0)), f"Pool frozen. Held {diff['held']}, committed {diff['committed']} (stored / rebuilt)")
         await db.commit()
     return f"{total} pools checked, {len(bad)} frozen for difference {bad or ''}".strip()
 
 
+async def reconcile_ledgers(db: AsyncSession) -> str:
+    """Once per local day: lot weights against movements, receipts against applied amounts (SRS 10.3.1)."""
+    midnight = datetime.combine(clock.today(), datetime.min.time(), tzinfo=clock.LOCAL_TZ).astimezone(timezone.utc)
+    if (await db.execute(select(BackgroundJobRun.id).where(BackgroundJobRun.job_name == "reconcile_ledgers", BackgroundJobRun.ran_at >= midnight))).first():
+        return ""
+    found, fresh = await reconcile.run(db)
+    return f"{found} differences, {fresh} new"
+
+
 JOBS: tuple[Callable[[AsyncSession], Awaitable[str]], ...] = (
-    expire_holds, expire_offers, expire_listings, expire_verifications, close_auctions, expire_agreements, expire_intents, prompt_stale_forecasts, reconcile_pools, dispatch_alerts, send_chat_copies,
+    expire_holds, expire_offers, expire_listings, expire_verifications, close_auctions, expire_agreements, expire_intents, prompt_stale_forecasts, reconcile_pools, reconcile_ledgers, dispatch_alerts, send_chat_copies,
 )
 
 

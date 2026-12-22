@@ -1,4 +1,5 @@
 """Agreement terms, digests, signatures and revisions (SRS 6.6, BR-AGR-01 to 03)."""
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
 import hashlib
@@ -63,7 +64,7 @@ async def build_terms(db: AsyncSession, order: Order, clauses: dict[str, Any], d
     return terms, value, deposit
 
 
-CLAUSES = ("tolerance_pct", "location", "criteria", "inspection_method", "shortfall_remedy", "cancellation", "notes")
+CLAUSES = ("tolerance_pct", "location", "criteria", "inspection_method", "shortfall_remedy", "cancellation", "notes", "exchange_rate")
 
 
 def clauses_of(terms: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +106,9 @@ async def accept(a: Act, g: Agreement, order: Order, digest: str, *, method: str
         raise conflict("INVALID_STATE", f"The agreement is {g.status.lower()}", "កិច្ចសន្យានេះមិនអាចទទួលយកបានទេ", {"current": g.status})
     if digest != g.digest:
         raise conflict("DIGEST_MISMATCH", "The terms changed. Read the current revision before you accept.", "លក្ខខណ្ឌបានផ្លាស់ប្តូរ។ សូមអានកំណែបច្ចុប្បន្នមុនពេលទទួលយក។", {"revision": g.revision, "digest": g.digest})
+    ends = (g.terms.get("exchange_rate") or {}).get("expires_at")
+    if ends and datetime.fromisoformat(ends.replace("Z", "+00:00")) <= clock.now():  # LOC-06
+        raise conflict("QUOTE_EXPIRED", "The exchange rate in these terms has expired. Save the agreement again with a new rate, then both parties accept it.", "អត្រាប្តូរប្រាក់ក្នុងកិច្ចសន្យានេះបានផុតកំណត់។ សូមរក្សាទុកកិច្ចសន្យាម្តងទៀតជាមួយអត្រាថ្មី រួចភាគីទាំងពីរទទួលយក។", {"expired_at": ends})
     await check_seller_authority(a, order)
     mine = (await a.db.execute(select(Acceptance).where(Acceptance.agreement_id == g.id, Acceptance.digest == digest, Acceptance.actor_id == a.cu.id, Acceptance.party_id == party, Acceptance.withdrawn_at.is_(None)))).scalar_one_or_none()
     if mine is not None:

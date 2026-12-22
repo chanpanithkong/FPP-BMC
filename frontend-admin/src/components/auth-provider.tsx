@@ -2,7 +2,8 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ApiError, apiFetch, clearTokens, getAccessToken, getActiveOrg, ORG_KEY, setTokens } from "@/lib/api";
+import { ApiError, apiFetch, clearTokens, getAccessToken, getActiveOrg, ORG_KEY, PROFILE_KEY, setTokens } from "@/lib/api";
+import { isOffline } from "@/lib/offline";
 import { keepTelegramData } from "@/lib/telegram";
 import { DICTIONARY, Lang, setCurrentLang, translate, tStatus } from "@/lib/i18n";
 
@@ -41,8 +42,9 @@ interface AuthContextValue {
   loading: boolean;
   lang: Lang;
   setLang: (l: Lang) => void;
-  exchangeRate: number;
-  setExchangeRate: (r: number) => void;
+  /** Riel for one dollar; null when no rate is in force */
+  exchangeRate: number | null;
+  setExchangeRate: (r: number | null) => void;
   orgs: OrgOption[];
   activeOrg: OrgOption | null;
   setActiveOrg: (id: string) => Promise<void>;
@@ -60,27 +62,30 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  // The server renders English, so the saved language is applied after the first render.
-  const [lang, setLangState] = useState<Lang>("en");
+  // The server renders Khmer, so the saved language is applied after the first render.
+  const [lang, setLangState] = useState<Lang>("km");
   const [langReady, setLangReady] = useState(false);
-  const [exchangeRate, setExchangeRate] = useState<number>(4050);
+  const [exchangeRate, setExchangeRate] = useState<number | null>(null);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
   const pathname = usePathname();
   useEffect(keepTelegramData, []);
+  useEffect(() => {
+    // Only on https or localhost, and not in development, where files change without a new name.
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => null);
+  }, []);
   const router = useRouter();
 
   const loadAuxContext = useCallback(async () => {
     try {
       const [settings, mine] = await Promise.all([
-        apiFetch<{ exchange_rate_khr: number }>("/settings/public"),
+        apiFetch<{ exchange_rate_khr: number | null }>("/settings/public"),
         apiFetch<OrgOption[]>("/memberships/mine").catch(() => []),
       ]);
-      if (settings?.exchange_rate_khr) {
-        setExchangeRate(settings.exchange_rate_khr);
-      }
+      setExchangeRate(settings?.exchange_rate_khr ?? null);
       setOrgs(Array.isArray(mine) ? mine : []);
+      return Array.isArray(mine) ? mine : [];
     } catch {
-      // ignore
+      return [];
     }
   }, []);
 
@@ -102,9 +107,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (me.preferred_lang === "km" || me.preferred_lang === "en" || me.preferred_lang === "zh") {
         setLangState(me.preferred_lang);
       }
-      await loadAuxContext();
-    } catch {
-      clearTokens();
+      const mine = await loadAuxContext();
+      localStorage.setItem(PROFILE_KEY, JSON.stringify({ me, mine }));
+    } catch (e) {
+      const copy = isOffline(e) ? localStorage.getItem(PROFILE_KEY) : null;
+      if (copy) {
+        const { me, mine } = JSON.parse(copy) as { me: UserProfile; mine: OrgOption[] };
+        setUser(me);
+        setOrgs(mine);
+        return;
+      }
+      if (!isOffline(e)) clearTokens();
       setUser(null);
     } finally {
       setLoading(false);

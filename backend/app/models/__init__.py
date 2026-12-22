@@ -108,6 +108,7 @@ for _t in NEWEST_FIRST:
         Index(f"ix_{_t.name}_created_at", _t.c.created_at)
 
 from app.models import search_copy  # noqa: E402,F401  (keeps the search copy on listings up to date)
+from app.models import row_security  # noqa: E402,F401  (database policies for the requests of traders)
 
 # __MODULE_MODEL_IMPORTS__  (add: from app.models.<module> import ...)
 

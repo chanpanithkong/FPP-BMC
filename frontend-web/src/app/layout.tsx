@@ -12,7 +12,7 @@ const themeScript = `try{var t=localStorage.getItem("kf_web_theme");if(t)documen
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="km" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

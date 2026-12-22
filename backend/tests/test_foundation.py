@@ -40,7 +40,9 @@ async def test_error_envelope_and_validation(client: AsyncClient):
 async def test_settings_dashboard_notifications(client: AsyncClient):
     token = await login_as(client, "admin", "Admin@2026!")
     h = {"Authorization": f"Bearer {token}"}
-    s = await client.patch("/api/v1/settings", headers=h, json={"exchange_rate_khr": 4100})
+    s = await client.post("/api/v1/settings/exchange-rates", headers=h, json={"rate": "4100", "source": "National Bank of Cambodia"})
+    assert s.status_code == 201 and s.json()["data"]["state"] == "ACTIVE" and s.json()["data"]["prior_rate"] == "4050"
+    s = await client.patch("/api/v1/settings", headers=h, json={"phone": "+855 23 111 222"})
     assert s.status_code == 200 and s.json()["data"]["exchange_rate_khr"] == 4100
     assert (await client.get("/api/v1/settings/public", headers=h)).status_code == 200
     d = await client.get("/api/v1/dashboard/summary", headers=h)

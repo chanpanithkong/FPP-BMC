@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BadgeCheck, Calendar, Gavel, MapPin, Search, ShieldCheck, Sprout, Store, TrendingUp } from "lucide-react";
 import { useWebAuth } from "@/components/auth-provider";
-import { apiFetch, formatKHR, formatUSD, type StorefrontData } from "@/lib/api";
+import { fetchCatalogue, formatKHR, formatPrice, formatUSD, type StorefrontData } from "@/lib/api";
+import { SavedCopyNote } from "@/components/saved-copy-note";
 import { StorefrontSkeleton } from "@/components/skeletons";
 
 function stageBadge(stage: string) {
@@ -20,11 +21,13 @@ export default function HomePage() {
   const [data, setData] = useState<StorefrontData | null>(null);
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    apiFetch<StorefrontData>("/public/storefront?limit=12")
-      .then((d) => {
+    fetchCatalogue<StorefrontData>("/public/storefront?limit=12", "home")
+      .then(({ data: d, saved: old }) => {
         setData(d);
+        setSaved(old);
         if (d?.operator) setOperator(d.operator);
       })
       .catch((e) => setErr(e.message));
@@ -32,7 +35,7 @@ export default function HomePage() {
 
   if (!data && !err) return <StorefrontSkeleton />;
 
-  const fx = data?.operator?.exchange_rate_khr ?? 4050;
+  const fx = data?.operator?.exchange_rate_khr;
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 px-4 py-8 lg:px-8">
@@ -74,7 +77,8 @@ export default function HomePage() {
         </div>
       </section>
 
-      {err && <div className="rounded-xl border border-danger/25 bg-danger-soft p-4 text-sm text-danger">{err}</div>}
+      {err && <div className="rounded-xl border border-danger/25 bg-danger-soft p-4 text-sm text-danger khmer-safe">{tr(err)}</div>}
+      {saved && data && <SavedCopyNote at={data.refreshed_at} />}
 
       {/* Live Marketplace KPIs */}
       {data && (
@@ -115,7 +119,7 @@ export default function HomePage() {
                 href={`/search?province=${encodeURIComponent(p.province)}`}
                 className="rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40 hover:bg-accent/40"
               >
-                <p className="font-semibold text-foreground khmer-safe">{p.province}</p>
+                <p className="font-semibold text-foreground khmer-safe">{tr(p.province)}</p>
                 <p className="mt-1 text-xs tabular-nums text-muted-foreground">
                   {p.listing_count} {tr("listings")} · {Math.round(p.available_kg).toLocaleString("en-US")} kg
                 </p>
@@ -148,7 +152,7 @@ export default function HomePage() {
                   {lang === "km" && item.crop_name_km ? item.crop_name_km : item.crop_name_en} · {item.variety} · {tr("Grade")} {item.grade}
                 </p>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1"><MapPin className="size-3.5 text-primary" /> {item.province}</span>
+                  <span className="inline-flex items-center gap-1"><MapPin className="size-3.5 text-primary" /> {tr(item.province)}</span>
                   <span className="inline-flex items-center gap-1"><Calendar className="size-3.5 text-primary" /> {item.harvest_from}</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
@@ -158,10 +162,10 @@ export default function HomePage() {
               <div className="mt-4 flex items-end justify-between border-t border-border pt-3">
                 <div>
                   <p className="text-base font-bold tabular-nums text-foreground">
-                    {formatUSD(item.rate)} <span className="text-xs font-normal text-muted-foreground">/ {item.unit}</span>
+                    {formatPrice(item.rate, item.currency)} <span className="text-xs font-normal text-muted-foreground">/ {item.unit}</span>
                   </p>
                   <p className="text-[11px] tabular-nums text-muted-foreground">
-                    {formatKHR(item.rate, fx)} · {Math.round(item.available).toLocaleString("en-US")} {item.unit}
+                    {item.currency === "USD" && fx ? `${formatKHR(item.rate, fx)} · ` : ""}{Math.round(item.available).toLocaleString("en-US")} {item.unit}
                   </p>
                 </div>
                 <Link

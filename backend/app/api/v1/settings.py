@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Request
@@ -5,16 +6,23 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
+from app.core.act import invalid
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, get_current_user, require_permission
+from app.core.exceptions import forbidden
 from app.models.auth import Branch
+from app.models.oversight import ExchangeRate
 from app.schemas.common import ok
 from app.services.common import get_system_settings, record_audit_log
+from app.services.fx import current_rate, latest_rate
+from app.services.resource import Body, add_labels, jsonable, serialize, utc
 
 router = APIRouter(prefix="/settings", tags=["Settings & Administration"])
 
 
-def _serialize(s) -> Dict[str, Any]:
+async def _serialize(db: AsyncSession, s) -> Dict[str, Any]:
+    rate = await current_rate(db)
     return {
         "id": str(s.id),
         "org_name_en": s.org_name_en,
@@ -28,7 +36,8 @@ def _serialize(s) -> Dict[str, Any]:
         "timezone": s.timezone,
         "primary_currency": s.primary_currency,
         "secondary_currency": s.secondary_currency,
-        "exchange_rate_khr": float(s.exchange_rate_khr),
+        "exchange_rate_khr": float(rate.rate) if rate else None,
+        "exchange_rate_expires_at": jsonable(rate.expires_at) if rate else None,
         "vat_rate_pct": float(s.vat_rate_pct),
         "khr_rounding_step": s.khr_rounding_step,
         "print_template_default": s.print_template_default,
@@ -38,6 +47,10 @@ def _serialize(s) -> Dict[str, Any]:
 
 
 class SettingsUpdate(BaseModel):
+    """The exchange rate has its own endpoint: a rate needs a source and a period (LOC-06)."""
+
+    model_config = {"extra": "forbid"}
+
     org_name_en: Optional[str] = Field(default=None, min_length=2, max_length=150)
     org_name_km: Optional[str] = None
     logo_url: Optional[str] = None
@@ -46,7 +59,6 @@ class SettingsUpdate(BaseModel):
     email: Optional[str] = None
     vat_tin: Optional[str] = None
     default_lang: Optional[str] = Field(default=None, pattern="^(en|km|zh)$")
-    exchange_rate_khr: Optional[Decimal] = Field(default=None, gt=0)
     vat_rate_pct: Optional[Decimal] = Field(default=None, ge=0, le=100)
     khr_rounding_step: Optional[int] = Field(default=None, ge=1)
     print_template_default: Optional[str] = None
@@ -57,7 +69,7 @@ class SettingsUpdate(BaseModel):
 @router.get("/public")
 async def get_public_settings(db: AsyncSession = Depends(get_db), _: CurrentUser = Depends(get_current_user)):
     """Settings every signed-in user may read (names, currency, exchange rate)."""
-    return ok(_serialize(await get_system_settings(db)))
+    return ok(await _serialize(db, await get_system_settings(db)))
 
 
 @router.get("")
@@ -65,7 +77,7 @@ async def get_settings_full(
     current_user: CurrentUser = Depends(require_permission("settings", "view")),
     db: AsyncSession = Depends(get_db),
 ):
-    return ok(_serialize(await get_system_settings(db)))
+    return ok(await _serialize(db, await get_system_settings(db)))
 
 
 @router.patch("")
@@ -76,7 +88,7 @@ async def update_settings(
     db: AsyncSession = Depends(get_db),
 ):
     s = await get_system_settings(db)
-    old = _serialize(s)
+    old = await _serialize(db, s)
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(s, k, v)
     await record_audit_log(
@@ -92,7 +104,52 @@ async def update_settings(
         new_values=payload.model_dump(exclude_unset=True),
     )
     await db.commit()
-    return ok(_serialize(s))
+    return ok(await _serialize(db, s))
+
+
+class RateNew(Body):
+    rate: Decimal = Field(gt=0, le=100000, max_digits=18, decimal_places=8, description="KHR for 1 USD")
+    source: str = Field(min_length=3, max_length=200, description="For example: National Bank of Cambodia, official rate")
+    effective_at: Optional[datetime] = Field(default=None, description="Empty: now")
+    expires_at: Optional[datetime] = Field(default=None, description="Empty: until the next rate")
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+def _rate_view(r: ExchangeRate, live: Optional[ExchangeRate]) -> Dict[str, Any]:
+    now = clock.now()
+    state = "ACTIVE" if live is not None and r.id == live.id else "SCHEDULED" if r.effective_at > now else "EXPIRED" if r.expires_at and r.expires_at <= now else "REPLACED"
+    return {**serialize(r), "direction": f"{r.base_currency}/{r.quote_currency}", "state": state}
+
+
+@router.get("/exchange-rates")
+async def list_rates(cu: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """LOC-06: the rate in force and its history."""
+    live = await current_rate(db)
+    rows = (await db.execute(select(ExchangeRate).order_by(ExchangeRate.effective_at.desc(), ExchangeRate.created_at.desc()).limit(50))).scalars().all()
+    items = [_rate_view(r, live) for r in rows]
+    return ok(await add_labels(db, items) if cu.is_staff else [{k: v for k, v in x.items() if k not in ("approved_by", "reason")} for x in items])
+
+
+@router.post("/exchange-rates", status_code=201)
+async def approve_rate(body: RateNew, request: Request, cu: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """LOC-06 / Appendix J: finance approves a rate. Earlier orders and signed agreements keep the rate they froze."""
+    if cu.role_code != "FINANCE_OFFICER" and not cu.has_permission("settings", "update"):
+        raise forbidden("Only finance or an administrator approves exchange rates")
+    now = clock.now()
+    start = utc(body.effective_at) if body.effective_at else now
+    end = utc(body.expires_at) if body.expires_at else None
+    if start < now - timedelta(minutes=5):
+        raise invalid("INVALID_WINDOW", "A new rate applies from now or later", "អត្រាថ្មីត្រូវអនុវត្តចាប់ពីពេលនេះ ឬពេលក្រោយ")
+    if end and end <= max(start, now):
+        raise invalid("INVALID_WINDOW", "The expiry must be after the start", "ពេលផុតកំណត់ត្រូវនៅក្រោយពេលចាប់ផ្តើម")
+    before = await latest_rate(db)
+    r = ExchangeRate(base_currency="USD", quote_currency="KHR", rate=body.rate, source=body.source, effective_at=start, expires_at=end, reason=body.reason, prior_rate=before.rate if before else None, approved_by=cu.id)
+    db.add(r)
+    await db.flush()
+    await record_audit_log(db, user_id=cu.id, role_code=cu.role_code, client_ip=get_client_ip(request), endpoint=str(request.url.path), action="APPROVE", entity_type="ExchangeRate", entity_id=str(r.id),
+                           old_values={"rate": jsonable(before.rate)} if before else None, new_values=jsonable({"rate": r.rate, "source": r.source, "effective_at": start, "expires_at": end}), reason=body.reason)
+    await db.commit()
+    return ok(_rate_view(r, await current_rate(db)))
 
 
 @router.get("/branches")

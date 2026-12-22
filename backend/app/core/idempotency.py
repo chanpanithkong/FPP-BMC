@@ -4,13 +4,16 @@
 - Same caller + key + different command  -> 409 IDEMPOTENCY_CONFLICT.
 - Failed commands are not stored: they changed nothing, so a retry is evaluated again.
 """
+import asyncio
 from datetime import timedelta
 import hashlib
 import json
+import logging
+import random
 import re
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core import clock
@@ -23,13 +26,20 @@ RESOURCES = (
     "price-samples|price-bulletins|offers|counters|auctions|bids|reservations|orders|order-lines|allocations|"
     "agreements|acceptances|amendments|schedules|weighings|movements|lot-links|inspections|findings|decisions|disputes|"
     "shipments|cargo|handoffs|proofs|intents|payments|invoices|refunds|reviews|scores|complaints|appeals|subscriptions|"
-    "deliveries|chat-links|reports|audits|events|exports"
+    "deliveries|chat-links|reports|audits|events|exports|reconciliations"
 )
 _PREFIX = re.escape(get_settings().API_V1_PREFIX)
 GUARDED = re.compile(rf"^{_PREFIX}/((?:{RESOURCES})(?:/|$)|users/register$|users/[0-9a-fA-F-]+/disable$|notifications/generate$|notifications/[0-9a-fA-F-]+/acknowledge$)")
 # Replies that show a secret once are never stored. Asking again issues a new one.
 SHOWN_ONCE = re.compile(r"/chat-links/[0-9a-fA-F-]+/issue$")
 IN_PROGRESS_TTL = timedelta(seconds=60)
+DEADLOCK_TRIES = 3  # SRS 10.4: with the original key. The failed attempt was rolled back completely.
+logger = logging.getLogger("app.database")
+
+
+def is_deadlock(exc: DBAPIError) -> bool:
+    """PostgreSQL 40P01 (deadlock) and 40001 (serialization failure)."""
+    return any(getattr(e, "sqlstate", None) in ("40P01", "40001") for e in (exc.orig, getattr(exc.orig, "__cause__", None)))
 
 
 def _error(status: int, code: str, message: str, message_km: str) -> tuple[int, bytes]:
@@ -106,6 +116,7 @@ class IdempotencyMiddleware:
         status = 500
         chunks: list[bytes] = []
         held: list[Message] = []
+        state = dict(scope.get("state") or {})
 
         async def capture(message: Message) -> None:
             nonlocal status
@@ -116,7 +127,22 @@ class IdempotencyMiddleware:
             held.append(message)
 
         try:
-            await self.app(scope, replay_receive, capture)
+            for tries in range(1, DEADLOCK_TRIES + 1):
+                sent, status = False, 500
+                chunks.clear()
+                held.clear()
+                try:
+                    await self.app({**scope, "state": dict(state)}, replay_receive, capture)
+                    break
+                except DBAPIError as exc:
+                    if not is_deadlock(exc):
+                        raise
+                    logger.warning("Deadlock on %s, attempt %s of %s", scope["path"], tries, DEADLOCK_TRIES)
+                    if tries == DEADLOCK_TRIES:
+                        status, busy = _error(503, "TRY_AGAIN", "The market is busy. Nothing was changed. Try again in a moment.", "ប្រព័ន្ធកំពុងមមាញឹក។ មិនមានអ្វីផ្លាស់ប្តូរទេ។ សូមព្យាយាមម្តងទៀត។")
+                        await _reply(capture, status, busy)
+                        break
+                    await asyncio.sleep(random.uniform(0.02, 0.08) * tries)
         finally:
             async with AsyncSessionLocal() as db:
                 if 200 <= status < 300 and not SHOWN_ONCE.search(scope["path"]):

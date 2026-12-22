@@ -20,9 +20,9 @@ from app.core.exceptions import AppException, conflict, forbidden
 from app.models.access import Organization
 from app.models.auth import AuditLog
 from app.models.finance import Payment
-from app.models.oversight import Export, PartnerEvent, Report
+from app.models.oversight import Export, PartnerEvent, ReconciliationException, Report
 from app.schemas.common import ok
-from app.services import alerts, finance_service
+from app.services import alerts, finance_service, reconcile
 from app.services.common import get_system_settings
 from app.services.export_service import render_document_pdf, render_excel_workbook
 from app.services.reports import CATALOGUE, Run, totals
@@ -326,6 +326,31 @@ async def replay_event(id: uuid.UUID, body: Empty, a: Act = allow("governance", 
     if e.replayed_at is None and result != "UNMATCHED":
         e.replayed_at, e.replay_result = clock.now(), result
     return await events.done(a, e, "REPLAY", result=result, reason=body.note, extra={"replayed": result})
+
+
+# ================================================================ reconciliation
+async def reconciliation_view(a: Act, rows: Sequence[ReconciliationException]) -> list[dict[str, Any]]:
+    return await add_labels(a.db, [{**serialize(x), "state": reconcile.state_of(x), "difference": jsonable(x.actual - x.expected)} for x in rows])
+
+
+reconciliations = Resource(router, "/reconciliations", ReconciliationException, "governance", ("", "", ""), lambda a: None if a.cu.role_code in (*AUDITORS, "FINANCE_OFFICER") else false(), reconciliation_view,
+                           search=(ReconciliationException.source_no, ReconciliationException.detail), filters=("kind",), sort=("found_at", "kind"), default_sort="-found_at")
+
+
+class Resolution(Body):
+    resolution: Reason
+
+
+@router.post("/reconciliations/{id}/resolve", tags=["reconciliations"])
+async def resolve_exception(id: uuid.UUID, body: Resolution, a: Act = allow("governance", "view")):
+    """SRS 10.3.1: records the independent review. It changes no stock and no money; corrections use their own commands."""
+    if a.cu.role_code not in ("SUPER_ADMIN", "PLATFORM_ADMINISTRATOR", "FINANCE_OFFICER"):
+        raise forbidden("Only finance or an administrator closes a difference")
+    x = await reconciliations.lock(a, id)
+    if x.resolved_at is not None:
+        raise conflict("INVALID_STATE", "This difference is already closed", "ភាពខុសគ្នានេះបានបិទរួចហើយ")
+    x.resolved_at, x.resolved_by, x.resolution = clock.now(), a.cu.id, body.resolution
+    return await reconciliations.done(a, x, "RESOLVE", reason=body.resolution)
 
 
 __all__ = ["router"]

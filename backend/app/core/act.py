@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
-from app.core.exceptions import AppException, conflict
+from app.core.exceptions import AppException
 from app.services.common import record_audit_log
 
 T = TypeVar("T")
@@ -36,8 +36,9 @@ def invalid(code: str, message: str, message_km: Optional[str] = None, details: 
 
 def check_version(row: Any, row_version: Optional[int]) -> None:
     if row_version is not None and row.row_version != row_version:
-        raise conflict(
-            "STALE_VERSION",
+        raise AppException(
+            412,
+            "VERSION_CHANGED",
             "This record changed since you opened it. Reload and compare before saving.",
             "កំណត់ត្រានេះបានផ្លាស់ប្តូរ។ សូមផ្ទុកឡើងវិញមុនពេលរក្សាទុក។",
             {"current_version": row.row_version},

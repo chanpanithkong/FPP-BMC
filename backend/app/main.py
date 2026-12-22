@@ -87,7 +87,7 @@ app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=None if settings.ENVIRONMENT == "production" else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -109,8 +109,8 @@ async def app_exception_handler(request: Request, exc: AppException):
 
 @app.exception_handler(StaleDataError)
 async def stale_handler(request: Request, exc: StaleDataError):
-    return JSONResponse(status_code=409, content={"success": False, "error": {
-        "code": "STALE_VERSION", "message": "This record changed at the same time. Reload and try again.",
+    return JSONResponse(status_code=412, content={"success": False, "error": {
+        "code": "VERSION_CHANGED", "message": "This record changed at the same time. Reload and try again.",
         "message_km": "កំណត់ត្រានេះបានផ្លាស់ប្តូរក្នុងពេលតែមួយ។ សូមផ្ទុកឡើងវិញ។", "details": None}})
 
 

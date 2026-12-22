@@ -267,20 +267,20 @@ async def refresh_access_token(
 ):
     raw_token = refresh_token_cookie or (body.refresh_token if body else None)
     if not raw_token:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Missing refresh token")
+        raise unauthorized("SESSION_EXPIRED", "Missing refresh token")
     try:
         payload = decode_token(raw_token)
     except Exception:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid or expired refresh token")
+        raise unauthorized("SESSION_EXPIRED", "Invalid or expired refresh token")
 
     if payload.get("type") != "refresh":
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid token type")
+        raise unauthorized("SESSION_EXPIRED", "Invalid token type")
 
     jti = payload.get("jti")
     res = await db.execute(select(RefreshToken).where(RefreshToken.jti == jti))
     stored = res.scalar_one_or_none()
     if not stored or stored.revoked:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Refresh token revoked or unknown")
+        raise unauthorized("SESSION_EXPIRED", "Refresh token revoked or unknown")
 
     stored.revoked = True
     user_stmt = (
@@ -292,7 +292,7 @@ async def refresh_access_token(
     user = ures.scalar_one_or_none()
     if not user or not user.is_active:
         await db.commit()
-        raise unauthorized("ERR_TOKEN_EXPIRED", "User inactive")
+        raise unauthorized("SESSION_EXPIRED", "User inactive")
 
     perms = _extract_perms(user.role)
     new_access = create_access_token(
@@ -429,9 +429,9 @@ async def confirm_password_reset(
     try:
         decoded = decode_token(payload.token)
     except Exception:
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid or expired reset token")
+        raise unauthorized("RESET_LINK_EXPIRED", "Invalid or expired reset token")
     if decoded.get("type") != "reset":
-        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid reset token type")
+        raise unauthorized("RESET_LINK_EXPIRED", "Invalid reset token type")
     pwd_err = validate_password_strength(payload.new_password)
     if pwd_err:
         raise unprocessable("ERR_VALIDATION_FAILED", pwd_err)

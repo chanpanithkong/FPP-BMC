@@ -128,8 +128,12 @@ export function MarketplaceShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
           <div className="space-y-1.5">
-            <p className="font-semibold text-foreground">{tr("Exchange Rate")}</p>
-            <p className="tabular-nums">$1 USD = ៛{Math.round(operator?.exchange_rate_khr ?? 4050).toLocaleString("en-US")}</p>
+            {operator?.exchange_rate_khr && (
+              <>
+                <p className="font-semibold text-foreground khmer-safe">{tr("Exchange Rate")}</p>
+                <p className="tabular-nums">$1 USD = ៛{Math.round(operator.exchange_rate_khr).toLocaleString("en-US")}</p>
+              </>
+            )}
             <p className="pt-1">© {new Date().getFullYear()} {orgName}</p>
           </div>
         </div>
